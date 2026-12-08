@@ -7,7 +7,7 @@ $assets=Get-ChildItem "$PSScriptRoot\tiles/*.png" | Where-Object BaseName -Match
 if($assets.Count -ne 140){throw 'Missing animation frames'}
 & python "$PSScriptRoot/pack_command_frames.py"
 if($LASTEXITCODE){throw 'Could not pack command animation'}
-$laugh=0..118 | ForEach-Object {
+$laugh=0..154 | ForEach-Object {
     $n='{0:D3}' -f $_
     $file=Get-Item -LiteralPath "$PSScriptRoot/command-packed/laugh$n.frame"
     "/resource:$($file.FullName),laugh$n.frame"
@@ -18,7 +18,7 @@ $musicRefs=@('System.Runtime','System.Runtime.InteropServices.WindowsRuntime','S
 $musicRefs+=@("/reference:$framework\System.Runtime.WindowsRuntime.dll","/reference:$env:WINDIR\System32\WinMetadata\Windows.Foundation.winmd","/reference:$env:WINDIR\System32\WinMetadata\Windows.Media.winmd")
 $musicFrames=@(
     foreach($i in 0..83){$n='wear{0:D2}' -f $i;"/resource:$PSScriptRoot\command-packed\$n.frame,$n.frame"}
-    foreach($i in 0..118){$n='{0:D3}' -f $i;"/resource:$PSScriptRoot\command-packed\musicLaugh$n.frame,musicLaugh$n.frame"}
+    foreach($i in 0..154){$n='{0:D3}' -f $i;"/resource:$PSScriptRoot\command-packed\musicLaugh$n.frame,musicLaugh$n.frame"}
     foreach($g in 0..15){foreach($b in 0..5){$n="musicH${g}_$b";"/resource:$PSScriptRoot\upright-heads\$n.png,$n.png"}}
     "/resource:$PSScriptRoot\music-anchors.txt,music-anchors.txt"
 )

@@ -11,7 +11,7 @@ root=Path(__file__).resolve().parent
 target=root/'command-packed'
 target.mkdir(exist_ok=True)
 def frames():
-    for i in range(119):
+    for i in range(155):
         for folder,prefix in [('fixed-desk-laugh','laugh'),('upright-laugh','musicLaugh')]:
             yield root/folder/f'{i:03}.png', f'{prefix}{i:03}'
     for i in range(84):

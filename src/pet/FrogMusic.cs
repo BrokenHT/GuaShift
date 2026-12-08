@@ -9,7 +9,7 @@ using System.Windows.Media.Imaging;
 
 sealed partial class Frog {
     readonly MusicMonitor monitor=new MusicMonitor();
-    readonly Point[] earAnchors=new Point[135];
+    readonly Point[] earAnchors=new Point[LaughFrames+16];
     readonly List<Note> notes=new List<Note>();
     sealed class Note {public TextBlock Glyph;public Point Start;public long Birth;public double Drift;}
     readonly Dictionary<string,Point> commandEars=new Dictionary<string,Point>();
@@ -99,7 +99,7 @@ sealed partial class Frog {
             anchor=(int)Math.Round(13+1.55*Math.Sin(beatPhase));
             face.Source=Head(anchor,blink);
         }else face.Source=Head(gaze,blink);
-        UpdateNotes(now,earAnchors[119+anchor]);
+        UpdateNotes(now,earAnchors[LaughFrames+anchor]);
     }
     void ClearNotes(){foreach(var note in notes)stage.Children.Remove(note.Glyph);notes.Clear();}
     void UpdateNotes(long now,Point ear){

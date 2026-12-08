@@ -1,6 +1,8 @@
 #import "Pet.h"
 #import <ServiceManagement/ServiceManagement.h>
 
+enum { LaughFrames = 155 };
+
 static int limit(int value,int lo,int hi) { return MIN(hi,MAX(lo,value)); }
 static int randomDelay(int low,int high) { return low+(int)arc4random_uniform((uint32_t)(high-low+1)); }
 static NSString *resource(NSString *name) { return [NSBundle.mainBundle.resourcePath stringByAppendingPathComponent:name]; }
@@ -276,7 +278,7 @@ static CGEventRef pressEvent(CGEventTapProxy proxy,CGEventType type,CGEventRef e
     if(self.queuedLaugh && self.wear==target){self.queuedLaugh=NO;[self laugh];}
     NSString *full=nil,*ear=nil;BOOL fast=wearing;double next=60;
     if(self.laughStart>=0){int f=(int)((t-self.laughStart)*30);
-        if(f<119){full=[NSString stringWithFormat:@"%@%03d",self.wear==83?@"musicLaugh":@"laugh",f];ear=self.anchors[f];fast=YES;}
+        if(f<LaughFrames){full=[NSString stringWithFormat:@"%@%03d",self.wear==83?@"musicLaugh":@"laugh",f];ear=self.anchors[f];fast=YES;}
         else{self.laughStart=-1;self.glanceAt=t+12;}
     }else if(self.gesture){
         NSString *p=[self commandPose:t];if(p){full=[NSString stringWithFormat:@"cmd%@%@",self.wear==83?@"Music":@"",p];ear=self.commandEars[p];fast=YES;
@@ -304,7 +306,7 @@ static CGEventRef pressEvent(CGEventTapProxy proxy,CGEventType type,CGEventRef e
             [parts addObject:key];if(elapsed<.144)fast=YES;
         }
         [self drawKeyboardParts:parts];
-        if(self.anchors.count>119+g)ear=self.anchors[119+g];
+        if(self.anchors.count>LaughFrames+g)ear=self.anchors[LaughFrames+g];
         fast|=b>=0 || (a>=0&&(a<.45||a>2.65)) || turn>0 && t-self.glanceReturn<.15;
         if(a<0)next=MIN(next,-a);else if(a<2.65)next=MIN(next,2.65-a);
         if(b<0)next=MIN(next,-b);

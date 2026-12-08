@@ -15,10 +15,13 @@ using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using Microsoft.Win32;
 
+[assembly: AssemblyVersion("1.1.0.0")]
+[assembly: AssemblyFileVersion("1.1.0.0")]
+
 sealed partial class Frog : Window
 {
     const int IdleDelay = 12000, TurnDuration = 450, Hold = 2200, StrokeDuration = 144;
-    const int LaughFrames=119, LaughFps=30;
+    const int LaughFrames=155, LaughFps=30;
     readonly Image laughImage=new Image();
     readonly SoundPlayer laughVoice;
     readonly System.Windows.Forms.NotifyIcon tray;
