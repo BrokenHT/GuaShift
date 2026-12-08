@@ -1,4 +1,4 @@
-# 奶蛙键盘桌宠 · Naiwa Desktop Pet
+# 奶蛙上班啦 · GuaShift
 
 奶蛙平时站在桌前。你打字，它跟着敲键盘。你停一会儿，它偶尔回头看你。点一下奶蛙，它会从桌边退一步，捧着肚子大笑，接一个小跳，落地展掌定住，再走回键盘前。
 
@@ -8,8 +8,8 @@
 
 | 平台 | 安装包 | 首次使用 |
 | --- | --- | --- |
-| Windows 10 / 11 · x64 | [下载 MSI](https://github.com/BrokenHT/naiwa-desktop-pet/releases/latest/download/Naiwa-Desktop-Pet-Windows-x64.msi) | 安装后，从开始菜单打开「奶蛙键盘桌宠」。 |
-| macOS 14.2 及以上 · Apple M 系列 | [下载 arm64 PKG](https://github.com/BrokenHT/naiwa-desktop-pet/releases/latest/download/Naiwa-Desktop-Pet-macOS-arm64.pkg) | 从「应用程序」打开「奶蛙桌宠」。要在其他应用里触发跟打，请允许「系统设置 → 隐私与安全性 → 输入监控」。 |
+| Windows 10 / 11 · x64 | [下载 MSI](https://github.com/BrokenHT/GuaShift/releases/latest/download/Naiwa-Desktop-Pet-Windows-x64.msi) | 安装后，从开始菜单打开「奶蛙键盘桌宠」。 |
+| macOS 14.2 及以上 · Apple M 系列 | [下载 arm64 PKG](https://github.com/BrokenHT/GuaShift/releases/latest/download/Naiwa-Desktop-Pet-macOS-arm64.pkg) | 从「应用程序」打开「奶蛙桌宠」。要在其他应用里触发跟打，请允许「系统设置 → 隐私与安全性 → 输入监控」。 |
 
 macOS 版使用原生 AppKit。当前已校验 arm64 安装包、程序和动画资源，尚未在 M 系列 Mac 上实机验收，也未取得 Apple 公证。首次安装时可能遇到系统安全提示。
 
