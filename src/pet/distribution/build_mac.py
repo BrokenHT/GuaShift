@@ -45,7 +45,7 @@ assert struct.unpack_from('<II',image)==(0xfeedfacf,0x0100000c)
 
 info=dict(CFBundleName='奶蛙桌宠',CFBundleDisplayName='奶蛙桌宠',CFBundleIdentifier='app.naiwa.keyboardpet',
           CFBundleExecutable='NaiwaPet',CFBundlePackageType='APPL',CFBundleInfoDictionaryVersion='6.0',
-          CFBundleShortVersionString='1.1.0',CFBundleVersion='2',CFBundleIconFile='Naiwa.icns',
+          CFBundleShortVersionString='1.1.1',CFBundleVersion='3',CFBundleIconFile='Naiwa.icns',
           CFBundleDevelopmentRegion='zh_CN',LSMinimumSystemVersion='14.2',LSUIElement=True,
           LSMultipleInstancesProhibited=True,LSRequiresNativeExecution=True,NSHighResolutionCapable=True,
           NSAppleEventsUsageDescription='仅在你确认关机指令后，奶蛙才请求系统执行关机。')
@@ -78,9 +78,9 @@ sign=next((tools/'sign').rglob('rcodesign.exe'))
 subprocess.run([sign,'sign',app],check=True)
 component=build/'NaiwaComponent.pkg'
 subprocess.run([tools/'pkg/macospkg.exe','build',payload,component,'--identifier','app.naiwa.keyboardpet.pkg',
-                '--version','1.1.0','--install-location','/Applications','--min-os-version','14.2',
+                '--version','1.1.1','--install-location','/Applications','--min-os-version','14.2',
                 '--executable',r'/Contents/MacOS/NaiwaPet$'],check=True)
 subprocess.run([tools/'pkg/macospkg.exe','product',package,'--package',component,
                 '--host-architectures','arm64','--min-os-version','14.2',
-                '--identifier','app.naiwa.keyboardpet.installer','--version','1.1.0','--title','奶蛙桌宠'],check=True)
+                '--identifier','app.naiwa.keyboardpet.installer','--version','1.1.1','--title','奶蛙桌宠'],check=True)
 print(package)
