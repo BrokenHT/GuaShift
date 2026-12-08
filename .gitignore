@@ -1,0 +1,6 @@
+/outputs/
+/src/pet/command-packed/
+/src/pet/distribution/build/
+/src/pet/distribution/tools/
+__pycache__/
+.DS_Store

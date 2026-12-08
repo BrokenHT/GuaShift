@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*" UpgradeCode="8BCB23FD-3347-490E-A01D-2E5C3F6495F3" Name="奶蛙键盘桌宠" Manufacturer="奶蛙桌宠" Language="2052" Codepage="936" Version="1.0.0">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perUser" Platform="x64" SummaryCodepage="936"/>
+    <MajorUpgrade DowngradeErrorMessage="已安装更新版本的奶蛙桌宠。" Schedule="afterInstallInitialize"/>
+    <MediaTemplate EmbedCab="yes"/>
+    <Icon Id="Frog.ico" SourceFile="$(var.PetDir)\frog.ico"/>
+    <Property Id="ARPPRODUCTICON" Value="Frog.ico"/>
+    <Property Id="WIXUI_INSTALLDIR" Value="INSTALLFOLDER"/>
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="LocalAppDataFolder"><Directory Id="Programs" Name="Programs"><Directory Id="INSTALLFOLDER" Name="NaiwaKeyboardPet">
+        <Component Id="Application" Guid="C747FDCA-7732-4EEE-8B1A-EB9E3924B15F" Win64="yes">
+          <File Id="PetExe" Name="奶蛙键盘桌宠.exe" Source="$(var.AppExe)" KeyPath="yes"/>
+        </Component>
+      </Directory></Directory></Directory>
+      <Directory Id="ProgramMenuFolder"><Component Id="Shortcut" Guid="B28F6F52-6CB5-4881-A185-557723BEBD47" Win64="yes">
+        <Shortcut Id="PetMenu" Name="奶蛙键盘桌宠" Target="[#PetExe]" WorkingDirectory="INSTALLFOLDER" Icon="Frog.ico"/>
+        <RegistryValue Root="HKCU" Key="Software\NaiwaKeyboardPet\Installer" Name="Shortcut" Type="integer" Value="1" KeyPath="yes"/>
+      </Component></Directory>
+    </Directory>
+    <Feature Id="Pet" Title="奶蛙桌宠" Level="1"><ComponentRef Id="Application"/><ComponentRef Id="Shortcut"/></Feature>
+    <CustomAction Id="RegisterLogin" FileKey="PetExe" ExeCommand="--install-login" Execute="immediate" Return="ignore"/>
+    <CustomAction Id="RemoveLogin" FileKey="PetExe" ExeCommand="--remove-login" Execute="deferred" Impersonate="yes" Return="ignore"/>
+    <InstallExecuteSequence>
+      <Custom Action="RegisterLogin" After="InstallFinalize">NOT Installed AND NOT REMOVE</Custom>
+      <Custom Action="RemoveLogin" Before="RemoveFiles">REMOVE~="ALL" AND NOT UPGRADINGPRODUCTCODE</Custom>
+    </InstallExecuteSequence>
+    <UI><UIRef Id="WixUI_InstallDir"/>
+      <Publish Dialog="WelcomeDlg" Control="Next" Event="NewDialog" Value="InstallDirDlg" Order="5">NOT Installed</Publish>
+      <Publish Dialog="InstallDirDlg" Control="Back" Event="NewDialog" Value="WelcomeDlg" Order="5">1</Publish>
+    </UI>
+  </Product>
+</Wix>
