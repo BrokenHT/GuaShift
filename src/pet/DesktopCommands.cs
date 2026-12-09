@@ -47,7 +47,7 @@ static class DesktopCommands {
             case "user":return Environment.UserDomainName+"\\"+Environment.UserName;
             case "time":return DateTime.Now.ToString("HH:mm:ss");
             case "date":return DateTime.Today.ToString("yyyy-MM-dd dddd");
-            default:return "试试 taskmgr、打开下载目录、ipconfig、hostname 或关机。";
+            default:return PetAgent.Help;
         }
     }
     internal static Intent Parse(string input,out string app) {

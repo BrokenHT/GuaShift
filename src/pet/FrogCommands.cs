@@ -171,6 +171,7 @@ sealed partial class Frog {
             }
             w.Top=Math.Max(tl.Y,Math.Min(br.Y-w.Height,Top+Height+6));
         } finally {placingCommand=false;}
+        PlaceBubble();
     }
     void OpenCommand() {
         RestorePet();
@@ -180,15 +181,16 @@ sealed partial class Frog {
             WindowStyle=WindowStyle.None,AllowsTransparency=true,Background=Brushes.Transparent,
             ShowInTaskbar=false,Topmost=true,Owner=this,WindowStartupLocation=WindowStartupLocation.Manual};
         commandWindow=w;
-        var shell=new Border{Background=Brushes.White,BorderBrush=Brushes.Black,BorderThickness=new Thickness(2),
+        var shell=new Border{Background=Brushes.White,BorderBrush=Brushes.Black,BorderThickness=new Thickness(3),SnapsToDevicePixels=true,UseLayoutRounding=true,
             CornerRadius=new CornerRadius(23),Padding=new Thickness(14,2,6,2)};
-        var body=new DockPanel();shell.Child=body;w.Content=shell;
+        var surface=new DockPanel();w.Content=surface;
+        var body=new DockPanel();shell.Child=body;surface.Children.Add(shell);
         var panel=new DockPanel{Height=40};DockPanel.SetDock(panel,Dock.Top);body.Children.Add(panel);
         var entry=new Grid{Margin=new Thickness(0,0,6,0)};
         reply=new TextBlock{Text="和奶蛙说句话…",VerticalAlignment=VerticalAlignment.Center,FontSize=15,
             Foreground=Brushes.DimGray,TextTrimming=TextTrimming.CharacterEllipsis};
         reply.SetBinding(ToolTipProperty,new System.Windows.Data.Binding("Text"){Source=reply});
-        instruction=new TextBox{MaxLength=128,FontSize=15,Padding=new Thickness(0),BorderThickness=new Thickness(0),
+        instruction=new TextBox{MaxLength=12000,FontSize=15,Padding=new Thickness(0),BorderThickness=new Thickness(0),
             Background=Brushes.Transparent,VerticalContentAlignment=VerticalAlignment.Center,FocusVisualStyle=null};
         instruction.SetBinding(ToolTipProperty,new System.Windows.Data.Binding("Text"){Source=reply});
         System.Windows.Automation.AutomationProperties.SetName(instruction,"给奶蛙的指令");
@@ -202,11 +204,13 @@ sealed partial class Frog {
         row.Children.Add(send);row.Children.Add(confirmPower);row.Children.Add(cancelPower);
         DockPanel.SetDock(row,Dock.Right);panel.Children.Add(row);panel.Children.Add(entry);
         entry.Children.Add(reply);entry.Children.Add(instruction);
+        SetupHistory(panel,surface,row);
         shortcuts=new CommandShortcuts(shortcutsPath,delegate(string text){
             instruction.Focus();
             instruction.Text=text;
             SubmitCommand();
         },delegate(bool editing){
+            HideHistory();CloseBubble();
             panel.Visibility=editing?Visibility.Collapsed:Visibility.Visible;
             w.Height=shortcuts.Managing?160:94;PlaceCommandWindow(w);
             send.IsDefault=!editing;
@@ -236,7 +240,10 @@ sealed partial class Frog {
         };
         LocationChanged+=follow;
         w.Closed+=delegate {
-            LocationChanged-=follow;
+            if(agentRequest!=null)agentRequest.Cancel();
+            if(questionPopup!=null){questionPopup.IsOpen=false;questionPopup=null;}pendingQuestion=null;drawerShell=null;chatDrawer=null;chatRows=null;chatToggle=null;contextRing=null;
+            if(archive!=null){archive.Dispose();archive=null;}
+            CloseBubble();LocationChanged-=follow;
             if(originalPetTop.HasValue){Top=originalPetTop.Value;originalPetTop=null;}
             bool cancelled=awaitingPower||powerCommitted;
             commandWindow=null;checking=awaitingPower=powerCommitted=false;
@@ -248,7 +255,7 @@ sealed partial class Frog {
     void PowerControls(bool visible) {
         shortcuts.IsEnabled=!visible;
         instruction.Visibility=visible?Visibility.Collapsed:Visibility.Visible;
-        if(visible)reply.Visibility=Visibility.Visible;
+        reply.Visibility=visible||instruction.Text.Length>0?Visibility.Collapsed:Visibility.Visible;
         send.Visibility=visible?Visibility.Collapsed:Visibility.Visible;
         send.IsDefault=!visible;
         confirmPower.Visibility=cancelPower.Visibility=visible?Visibility.Visible:Visibility.Collapsed;
@@ -256,37 +263,54 @@ sealed partial class Frog {
     }
     void CancelPower() {
         awaitingPower=powerCommitted=false;PowerControls(false);
-        instruction.Clear();reply.Text="已取消关机。";instruction.Focus();Gesture(null);
+        instruction.Clear();FinishAnswer("已取消关机。");instruction.Focus();Gesture(null);
     }
     void CommitPower() {
         if(!awaitingPower||powerCommitted)return;
         awaitingPower=false;powerCommitted=true;
-        confirmPower.IsEnabled=false;reply.Text="好，准备关机。";Gesture("ok");
+        confirmPower.IsEnabled=false;SetAgentAnswer("好，准备关机。");Gesture("ok");
     }
     void ExecutePower() {
         bool ok=false;
         try {ok=powerOff();} catch(System.ComponentModel.Win32Exception){} catch(UnauthorizedAccessException){}
         if(commandWindow==null)return;
         PowerControls(false);instruction.Clear();
-        reply.Text=ok?"已向 Windows 提交关机请求。":"Windows 没有接受关机请求。";
+        FinishAnswer(ok?"已向 Windows 提交关机请求。":"Windows 没有接受关机请求。");
         if(!ok)Gesture("sad");
     }
     async void SubmitCommand() {
         if(commandWindow==null||checking||awaitingPower||powerCommitted)return;
         if(string.IsNullOrWhiteSpace(instruction.Text)){instruction.Focus();return;}
+        HideHistory();CloseBubble();commandWindow.Height=94;PlaceCommandWindow(commandWindow);
+        string submitted=instruction.Text.Trim();pendingQuestion=submitted;
+        if(submitted=="待办列表"||submitted=="提醒列表"||submitted=="最近便签"){
+            instruction.Clear();
+            try{
+                var action=new DesktopAction{Id=submitted=="待办列表"?"todo_list":submitted=="提醒列表"?"remind_list":"recent_notes"};
+                FinishAnswer(action.Id=="recent_notes"?RunPersonalTool(action):Organize(action));Gesture("ok");
+            }catch{FinishAnswer("无法读取本机记录。");Gesture("sad");}
+            return;
+        }
         string app;
         var intent=DesktopCommands.Parse(instruction.Text,out app);
         if(intent==DesktopCommands.Intent.Shutdown){
-            awaitingPower=true;reply.Text="保存好了吗？现在关机？";
+            awaitingPower=true;SetAgentAnswer("保存好了吗？现在关机？");
             PowerControls(true);cancelPower.Focus();Gesture("think");return;
         }
+        AgentSettings config=null;
+        if(intent!=DesktopCommands.Intent.Query){
+            try{config=AgentSettings.Read(AgentFile);}catch{if(intent==DesktopCommands.Intent.Unknown){
+                instruction.Clear();FinishAnswer("AI 配置读取失败，请在 AI 设置中重新保存。");Gesture("sad");return;
+            }}
+        }
         if(intent==DesktopCommands.Intent.Unknown){
-            instruction.Clear();reply.Text="这条我还做不到。";Gesture("sad");instruction.Focus();return;
+            if(config!=null && config.Enabled){await AgentSubmit(config,submitted);return;}
+            instruction.Clear();FinishAnswer("这条我还做不到。");Gesture("sad");instruction.Focus();return;
         }
         if(intent==DesktopCommands.Intent.Query){
             instruction.Clear();
-            try {reply.Text=DesktopCommands.Query(app);Gesture("ok");}
-            catch(System.Net.NetworkInformation.NetworkInformationException){reply.Text="当前读不到网络信息。";Gesture("sad");}
+            try {FinishAnswer(DesktopCommands.Query(app));Gesture("ok");}
+            catch(System.Net.NetworkInformation.NetworkInformationException){FinishAnswer("当前读不到网络信息。");Gesture("sad");}
             return;
         }
         Window owner=commandWindow;checking=true;shortcuts.IsEnabled=false;send.IsEnabled=false;instruction.IsReadOnly=true;Gesture("think");
@@ -295,7 +319,8 @@ sealed partial class Frog {
         catch(Exception ex){error="打开失败："+ex.GetBaseException().Message;}
         if(commandWindow!=owner)return;
         checking=false;shortcuts.IsEnabled=true;send.IsEnabled=true;instruction.IsReadOnly=false;
-        reply.Text=opened?"已打开「"+app+"」。":error;
+        if(!opened && config!=null && config.Enabled){await AgentSubmit(config,submitted);return;}
+        FinishAnswer(opened?"已打开「"+app+"」。":error);
         instruction.Clear();
         Gesture(opened?"ok":"sad");
     }

@@ -18,7 +18,7 @@ parser.add_argument('--sdk',required=True,type=Path)
 args=parser.parse_args()
 sdk=args.sdk.resolve()
 payload=build/'payload'
-app=payload/'奶蛙桌宠.app'
+app=payload/'奶蛙桌宠 AI 试用.app'
 contents=app/'Contents'
 resources=contents/'Resources'
 frames=resources/'frames'
@@ -32,9 +32,9 @@ def compile_arch(target):
     out=build/('pet-'+target)
     command=[tools/'zig/ziglang/zig.exe','cc','-target',target+'-macos.14.2','-isysroot',sdk,
              '-F'+str(sdk/'System/Library/Frameworks'),'-isystem',sdk/'usr/include','-L'+str(sdk/'usr/lib'),
-             '-Os','-fobjc-arc','-fblocks','-Wl,-headerpad,0x1000',*(dist/'mac'/name for name in ('Pet.m','Commands.m','Music.m')),
+             '-Os','-fobjc-arc','-fblocks','-Wl,-headerpad,0x1000',*(dist/'mac'/name for name in ('Pet.m','Commands.m','Music.m','Agent.m','Organizer.m','WebResearch.m','ChatShelf.m')),
              '-framework','Cocoa','-framework','ServiceManagement','-framework','ApplicationServices',
-             '-framework','CoreAudio','-framework','QuartzCore','-lobjc','-o',out]
+             '-framework','CoreAudio','-framework','Security','-framework','QuartzCore','-lsqlite3','-lobjc','-o',out]
     with (build/(target+'.log')).open('w') as log:
         subprocess.run(command,stdout=log,stderr=subprocess.STDOUT,check=True)
     return out.read_bytes()
@@ -43,16 +43,16 @@ image=compile_arch('aarch64')
 assert struct.unpack_from('<II',image)==(0xfeedfacf,0x0100000c)
 (bin_dir/'NaiwaPet').write_bytes(image)
 
-info=dict(CFBundleName='奶蛙桌宠',CFBundleDisplayName='奶蛙桌宠',CFBundleIdentifier='app.naiwa.keyboardpet',
-          CFBundleExecutable='NaiwaPet',CFBundlePackageType='APPL',CFBundleInfoDictionaryVersion='6.0',
-          CFBundleShortVersionString='1.1.1',CFBundleVersion='3',CFBundleIconFile='Naiwa.icns',
+info=dict(CFBundleName='奶蛙桌宠',CFBundleDisplayName='奶蛙桌宠 AI 试用',CFBundleIdentifier='app.naiwa.keyboardpet.agenttrial',
+          NSAppTransportSecurity={'NSAllowsLocalNetworking':True},CFBundleExecutable='NaiwaPet',CFBundlePackageType='APPL',CFBundleInfoDictionaryVersion='6.0',
+          CFBundleShortVersionString='1.1.4',CFBundleVersion='6',CFBundleIconFile='Naiwa.icns',
           CFBundleDevelopmentRegion='zh_CN',LSMinimumSystemVersion='14.2',LSUIElement=True,
           LSMultipleInstancesProhibited=True,LSRequiresNativeExecution=True,NSHighResolutionCapable=True,
           NSAppleEventsUsageDescription='仅在你确认关机指令后，奶蛙才请求系统执行关机。')
 (contents/'Info.plist').write_bytes(plistlib.dumps(info))
 with Image.open(pet/'frog.png') as icon:
     icon.save(resources/'Naiwa.icns',format='ICNS')
-for name in ('frog.png','tap.wav','step-laugh.wav','frog-hit.bin','music-anchors.txt','command-ears.txt'):
+for name in ('agent-catalog.json','frog.png','tap.wav','step-laugh.wav','frog-hit.bin','music-anchors.txt','command-ears.txt'):
     shutil.copyfile(pet/name,resources/name)
 
 def put(folder,source,name):
@@ -77,10 +77,10 @@ assert len(list(frames.glob('*.png')))==776
 sign=next((tools/'sign').rglob('rcodesign.exe'))
 subprocess.run([sign,'sign',app],check=True)
 component=build/'NaiwaComponent.pkg'
-subprocess.run([tools/'pkg/macospkg.exe','build',payload,component,'--identifier','app.naiwa.keyboardpet.pkg',
-                '--version','1.1.1','--install-location','/Applications','--min-os-version','14.2',
+subprocess.run([tools/'pkg/macospkg.exe','build',payload,component,'--identifier','app.naiwa.keyboardpet.agenttrial.pkg',
+                '--version','1.1.4','--install-location','/Applications','--min-os-version','14.2',
                 '--executable',r'/Contents/MacOS/NaiwaPet$'],check=True)
 subprocess.run([tools/'pkg/macospkg.exe','product',package,'--package',component,
                 '--host-architectures','arm64','--min-os-version','14.2',
-                '--identifier','app.naiwa.keyboardpet.installer','--version','1.1.1','--title','奶蛙桌宠'],check=True)
+                '--identifier','app.naiwa.keyboardpet.agenttrial.installer','--version','1.1.4','--title','奶蛙桌宠'],check=True)
 print(package)

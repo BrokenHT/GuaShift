@@ -37,6 +37,10 @@ $commandFrames=@(
 $options=@('/nologo','/target:winexe','/platform:x64','/optimize+',"/win32icon:$PSScriptRoot\frog.ico",'/reference:System.Drawing.dll','/reference:System.Windows.Forms.dll',"/out:$Destination") + $refs + "/reference:$framework\System.Xaml.dll" + $assets + $laugh + $musicRefs + $musicFrames + $commandFrames + @("/reference:Microsoft.CSharp.dll","$PSScriptRoot\DesktopCommands.cs","$PSScriptRoot\CommandShortcuts.cs","$PSScriptRoot\FrogCommands.cs","/resource:$PSScriptRoot\frog.png,frog.png","/resource:$PSScriptRoot\frog.ico,frog.ico","/resource:$PSScriptRoot\frog-hit.bin,frog-hit.bin","/resource:$PSScriptRoot\step-laugh.wav,step-laugh.wav","/resource:$PSScriptRoot\tap.wav,tap.wav","$PSScriptRoot\Frog.cs","$PSScriptRoot\FrogMusic.cs","$PSScriptRoot\MusicMonitor.cs")
 $options+=@("$PSScriptRoot\FrogSize.cs","/resource:$PSScriptRoot\command-ears.txt,command-ears.txt")
 $options+="$PSScriptRoot\FrogKeyboard.cs"
+$options+="$PSScriptRoot\FrogOrganizer.cs"
+$options+="$PSScriptRoot\CityWeather.cs"
+$options+=@("$PSScriptRoot\WebResearch.cs","$PSScriptRoot\ChatHistory.cs","$PSScriptRoot\FrogHistory.cs")
+$options+=@("$PSScriptRoot\PetAgent.cs","$PSScriptRoot\FrogAgent.cs","/resource:$PSScriptRoot\agent-catalog.json,agent-catalog.json","/reference:System.Net.Http.dll","/reference:System.Security.dll","/reference:System.Web.Extensions.dll")
 $response=[IO.Path]::GetTempFileName()
 try {
     $lines=@($options | ForEach-Object {'"'+$_+'"'})

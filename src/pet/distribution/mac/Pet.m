@@ -120,6 +120,7 @@ static CGEventRef pressEvent(CGEventTapProxy proxy,CGEventType type,CGEventRef e
     NSImage *small=[self.icon copy];small.size=NSMakeSize(20,20);self.status.button.image=small;self.status.button.toolTip=@"奶蛙键盘桌宠";
     NSMenu *m=[NSMenu new];m.delegate=self;
     [self add:@"显示奶蛙" selector:@selector(restore) menu:m];[self add:@"和奶蛙说话…" selector:@selector(openDialog) menu:m];
+    [self add:@"AI 设置…" selector:@selector(openAgentSettings) menu:m];
     [self add:@"隐藏奶蛙" selector:@selector(hidePet) menu:m];
     NSMenu *sizes=[NSMenu new];NSMenuItem *scale=[m addItemWithTitle:@"调节奶蛙大小" action:nil keyEquivalent:@""];scale.submenu=sizes;
     NSSlider *slider=[[NSSlider alloc]initWithFrame:NSMakeRect(12,4,166,24)];IconSliderCell *cell=[IconSliderCell new];cell.icon=self.icon;slider.cell=cell;
@@ -173,10 +174,7 @@ static CGEventRef pressEvent(CGEventTapProxy proxy,CGEventType type,CGEventRef e
     PetView *view=[[PetView alloc]initWithFrame:NSMakeRect(0,0,frame.size.width,frame.size.height)];view.pet=self;self.window.contentView=view;
     self.queuedLeft=self.queuedRight=-1;self.laughStart=self.leftAt=self.rightAt=-100;self.lastTick=nowSeconds();self.blinkAt=self.lastTick+3;self.glanceAt=self.lastTick+12;
     [self constrain];[self makeMenu];[self restore];
-    if(![self.prefs boolForKey:@"loginConfigured"]){
-        SMAppService *service=SMAppService.mainAppService;
-        if(service.status!=SMAppServiceStatusNotRegistered || [service registerAndReturnError:nil])[self.prefs setBool:YES forKey:@"loginConfigured"];
-    }
+    [self refreshReminders];
     [self installKeyboardMonitor];
     if(!self.keyTap && ![self.prefs boolForKey:@"askedForKeys"]){
         [self.prefs setBool:YES forKey:@"askedForKeys"];CGRequestListenEventAccess();

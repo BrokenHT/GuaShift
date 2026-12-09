@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
-  <Product Id="*" UpgradeCode="8BCB23FD-3347-490E-A01D-2E5C3F6495F3" Name="奶蛙键盘桌宠" Manufacturer="奶蛙桌宠" Language="2052" Codepage="936" Version="1.1.1">
+  <Product Id="*" UpgradeCode="8BCB23FD-3347-490E-A01D-2E5C3F6495F3" Name="奶蛙键盘桌宠" Manufacturer="奶蛙桌宠" Language="2052" Codepage="936" Version="1.1.4">
     <Package InstallerVersion="500" Compressed="yes" InstallScope="perUser" Platform="x64" SummaryCodepage="936"/>
     <MajorUpgrade DowngradeErrorMessage="已安装更新版本的奶蛙桌宠。" Schedule="afterInstallInitialize"/>
     <MediaTemplate EmbedCab="yes"/>

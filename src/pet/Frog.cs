@@ -142,6 +142,7 @@ sealed partial class Frog : Window
         var trayMenu=new System.Windows.Forms.ContextMenuStrip();
         trayMenu.Items.Add("显示奶蛙",null,delegate {RestorePet();});
         trayMenu.Items.Add("和奶蛙说话…",null,delegate {OpenCommand();});
+        trayMenu.Items.Add("AI 设置…",null,delegate {OpenAgentSettings();});
         trayMenu.Items.Add("最小化",null,delegate {HidePet();});
         trayMenu.Items.Add("调节奶蛙大小…",null,delegate {ShowSizeSlider();});
         trayMenu.Items.Add(new System.Windows.Forms.ToolStripSeparator());
@@ -161,7 +162,8 @@ sealed partial class Frog : Window
         };
         timer.Interval=TimeSpan.FromMilliseconds(16); timer.Tick+=delegate { Paint(clock.ElapsedMilliseconds); };
         Loaded+=delegate { RestorePosition();WatchMusic();tray.Visible=true;long now=clock.ElapsedMilliseconds; nextGlance=now+IdleDelay; Paint(now); };
-        Closed+=delegate { closingMusic=true;monitor.Dispose();timer.Stop(); if(sizePopup!=null)sizePopup.Close();tray.Visible=false;tray.Dispose();trayMenu.Dispose();trayIcon.Dispose();laughVoice.Dispose();click.Dispose(); if(packet!=IntPtr.Zero)Marshal.FreeHGlobal(packet); };
+        Loaded+=delegate {RefreshReminders();};
+        Closed+=delegate { if(reminderTimer!=null)reminderTimer.Stop();closingMusic=true;monitor.Dispose();timer.Stop(); if(sizePopup!=null)sizePopup.Close();tray.Visible=false;tray.Dispose();trayMenu.Dispose();trayIcon.Dispose();laughVoice.Dispose();click.Dispose(); if(packet!=IntPtr.Zero)Marshal.FreeHGlobal(packet); };
     }
     static System.Windows.Forms.ToolStripMenuItem AddTrayToggle(System.Windows.Forms.ContextMenuStrip menu,string label,bool enabled) {
         var item=new System.Windows.Forms.ToolStripMenuItem(label){Checked=enabled,CheckOnClick=true};
@@ -250,7 +252,7 @@ sealed partial class Frog : Window
         SetWindowPos(new WindowInteropHelper(this).Handle,IntPtr.Zero,Math.Max(area.Left,Math.Min(bounds.Left,area.Right-bounds.Width)),
             Math.Max(area.Top,Math.Min(bounds.Top,area.Bottom-bounds.Height)),0,0,0x15);
     }
-    const string LoginEntry="NaiwaKeyboardPet",LoginRunKey=@"Software\Microsoft\Windows\CurrentVersion\Run",LoginAppKey=@"Software\NaiwaKeyboardPet";
+    const string LoginEntry="NaiwaKeyboardPetAgentTrial",LoginRunKey=@"Software\Microsoft\Windows\CurrentVersion\Run",LoginAppKey=@"Software\NaiwaKeyboardPetAgentTrial";
     static bool SyncLoginEntry(string runKey,string appKey,string command,bool uninstall){
         using(var run=Registry.CurrentUser.CreateSubKey(runKey))
         using(var app=Registry.CurrentUser.CreateSubKey(appKey)){
@@ -261,7 +263,7 @@ sealed partial class Frog : Window
                 return false;
             }
             bool firstRun=app.GetValue("LoginStartupInitialized")==null;
-            if((firstRun || current!=null) && !same)run.SetValue(LoginEntry,command);
+            if(current!=null && !same)run.SetValue(LoginEntry,command);
             if(firstRun)app.SetValue("LoginStartupInitialized",1);
             return run.GetValue(LoginEntry)!=null;
         }
