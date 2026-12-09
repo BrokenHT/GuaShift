@@ -3,6 +3,29 @@
 #import <arpa/inet.h>
 #import <net/if.h>
 
+@implementation CommandChip {
+    NSTrackingArea *_hoverArea;
+    BOOL _hovering;
+}
+- (void)updateTrackingAreas {
+    [super updateTrackingAreas];
+    if(_hoverArea)[self removeTrackingArea:_hoverArea];
+    _hoverArea=[[NSTrackingArea alloc] initWithRect:NSZeroRect options:NSTrackingMouseEnteredAndExited|NSTrackingActiveAlways|NSTrackingInVisibleRect owner:self userInfo:nil];
+    [self addTrackingArea:_hoverArea];
+    _hovering=self.window && NSPointInRect([self convertPoint:self.window.mouseLocationOutsideOfEventStream fromView:nil],self.bounds);
+    self.needsDisplay=YES;
+}
+- (void)mouseEntered:(NSEvent *)event {_hovering=YES;self.needsDisplay=YES;}
+- (void)mouseExited:(NSEvent *)event {_hovering=NO;self.needsDisplay=YES;}
+- (void)drawRect:(NSRect)dirty {
+    [super drawRect:dirty];
+    if(_hovering && self.enabled){
+        [[NSColor colorWithWhite:0 alpha:self.highlighted?0.16:0.08] setFill];
+        [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(self.bounds,2,2) xRadius:7 yRadius:7] fill];
+    }
+}
+@end
+
 @interface CommandPanel : NSPanel @end
 @implementation CommandPanel
 - (BOOL)canBecomeKeyWindow { return YES; }
@@ -29,7 +52,7 @@ static NSString *localIPs(void) {
 - (void)rebuildShortcuts {
     for(NSView *child in self.shortcuts.arrangedSubviews.copy){[self.shortcuts removeArrangedSubview:child];[child removeFromSuperview];}
     NSUInteger i=0;for(NSDictionary *shortcut in [self savedShortcuts]){
-        NSButton *b=[NSButton buttonWithTitle:shortcut[@"title"] target:self action:@selector(shortcutClicked:)];
+        NSButton *b=[CommandChip buttonWithTitle:shortcut[@"title"] target:self action:@selector(shortcutClicked:)];
         b.tag=i++;b.bezelStyle=NSBezelStyleRoundRect;b.controlSize=NSControlSizeSmall;b.toolTip=shortcut[@"command"];[self.shortcuts addArrangedSubview:b];
     }
     if(self.editing){NSButton *add=[NSButton buttonWithTitle:@"＋" target:self action:@selector(editShortcut:)];add.tag=-1;[self.shortcuts addArrangedSubview:add];}
@@ -91,6 +114,7 @@ static NSString *localIPs(void) {
 - (void)closeDialog {
     if(!self.panel)return;
     [self.chatShelf close];self.chatShelf=nil;self.pendingQuestion=nil;self.turnConfig=nil;
+    for(NSURLSessionDataTask *task in self.searchTasks)[task cancel];self.searchTasks=nil;
     [self.agentTask cancel];self.agentTask=nil;self.agentBusy=NO;[self closeBubble];self.submission++;[self.panel orderOut:nil];[self.panel close];self.panel=nil;self.input=nil;self.shortcuts=nil;self.confirming=NO;self.editing=NO;
     NSString *point=[self.prefs stringForKey:@"position"];if(point)[self.window setFrameOrigin:NSPointFromString(point)];[self pose:nil];
 }
@@ -100,39 +124,56 @@ static NSString *localIPs(void) {
 }
 - (void)result:(BOOL)success message:(NSString *)message {
     if(self.pendingQuestion&&![self.chatShelf saveQuestion:self.pendingQuestion answer:message context:success&&self.rememberAnswer])message=[message stringByAppendingString:@"\n（本次回复未能保存到聊天记录。）"];
-    self.pendingQuestion=nil;self.rememberAnswer=NO;
+    self.pendingQuestion=nil;self.rememberAnswer=NO;self.actionReceipts=nil;self.recentSearch=nil;
     self.input.stringValue=@"";self.input.placeholderString=@"和奶蛙说句话…";[self showBubble:message];[self pose:success?@"ok":@"sad"];
 }
 - (void)submit:(id)sender {
-    NSString *text=clean(self.input.stringValue);if(!text.length||self.confirming||self.agentBusy)return;
-    [self.chatShelf collapse];[self closeBubble];self.pendingQuestion=text;self.rememberAnswer=NO;
+    NSString *text=[self.input.stringValue stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];if(!text.length||self.confirming||self.agentBusy)return;
+    [self.chatShelf collapse];[self closeBubble];self.pendingQuestion=text;self.rememberAnswer=NO;self.actionReceipts=[NSMutableArray array];self.recentSearch=nil;
     if(text.length>12000){[self result:NO message:@"每次最多可发送 12000 个字符。"];return;}
     NSUInteger generation=++self.submission;
-    NSString *query=[self explicitBrowserQuery:[self.input.stringValue stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]];
-    if(query.length){self.agentBusy=YES;self.input.editable=NO;[self runActions:@[@{@"id":@"browser_search",@"value":query}] index:0 lines:[NSMutableArray array] success:YES generation:generation];return;}
+    NSString *issue=nil;
+    NSDictionary *reminder=[self clockReminder:text now:NSDate.date issue:&issue];
+    if(!reminder&&!issue)reminder=[self localOrganizer:text issue:&issue];
+    if(issue){[self result:NO message:issue];return;}
+    if(reminder){self.agentBusy=YES;self.input.editable=NO;[self runActions:@[reminder] index:0 lines:[NSMutableArray array] success:YES generation:generation];return;}
+    NSString *clarification=[self targetQuestion:text];
+    if(clarification){self.rememberAnswer=YES;[self result:YES message:clarification];return;}
+    NSInteger index=[self recallIndex:text];
+    if(index){[self result:YES message:[self.chatShelf recall:index]];return;}
+    NSDictionary *search=[self explicitBrowserSearch:text]?:[self repeatBrowser:text];
+    if(search){self.agentBusy=YES;self.input.editable=NO;[self runActions:@[search] index:0 lines:[NSMutableArray array] success:YES generation:generation];return;}
+    NSString *localText=clean(text);
     NSDictionary *offline=@{@"提醒列表":@"remind_list",@"待办列表":@"todo_list",@"最近便签":@"recent_notes"};
-    if(offline[text]){self.agentBusy=YES;self.input.editable=NO;[self runActions:@[@{@"id":offline[text],@"value":@""}] index:0 lines:[NSMutableArray array] success:YES generation:generation];return;}
-    if([@[@"关机",@"关闭电脑",@"shutdown",@"shutdown /s"] containsObject:text.lowercaseString]){
-        NSAlert *alert=[NSAlert new];alert.messageText=@"要关闭这台 Mac 吗？";[alert addButtonWithTitle:@"取消"];[alert addButtonWithTitle:@"关机"];self.confirming=YES;
-        [alert beginSheetModalForWindow:self.panel completionHandler:^(NSModalResponse r){
-            self.confirming=NO;if(generation!=self.submission)return;if(r!=NSAlertSecondButtonReturn){[self result:YES message:@"已取消关机。"];return;}
-            NSDictionary *error=nil;NSAppleScript *script=[[NSAppleScript alloc]initWithSource:@"tell application \"System Events\" to shut down"];
-            [script executeAndReturnError:&error];[self result:!error message:error?@"系统未执行关机":@"正在关机"];
-        }];return;
+    if(offline[localText]){self.agentBusy=YES;self.input.editable=NO;[self runActions:@[@{@"id":offline[localText],@"value":@""}] index:0 lines:[NSMutableArray array] success:YES generation:generation];return;}
+    if([@[@"关机",@"关闭电脑",@"shutdown",@"shutdown /s"] containsObject:localText.lowercaseString]){
+        [self confirmShutdown:generation];return;
     }
     BOOL useAI=[self.prefs boolForKey:@"agentEnabled"];
-    [self performLocal:text generation:generation completion:^(BOOL ok,NSString *message){
+    self.agentBusy=YES;self.input.editable=NO;
+    [self performLocal:localText generation:generation completion:^(BOOL ok,NSString *message){
         if(!self.panel||generation!=self.submission)return;
+        self.agentBusy=NO;self.input.editable=YES;
         if(!message&&useAI){[self askAgent:text generation:generation];return;}
+        if(ok&&[message hasPrefix:@"已打开"])[self.actionReceipts addObject:message];
         [self result:ok message:message?:@"找不到这个应用或指令"];
     }];
+}
+- (void)confirmShutdown:(NSUInteger)generation {
+        NSAlert *alert=[NSAlert new];alert.messageText=@"要关闭这台 Mac 吗？";[alert addButtonWithTitle:@"取消"];[alert addButtonWithTitle:@"关机"];self.confirming=YES;
+        [alert beginSheetModalForWindow:self.panel completionHandler:^(NSModalResponse r){
+            if(!self.panel||generation!=self.submission)return;self.confirming=NO;if(r!=NSAlertSecondButtonReturn){[self result:YES message:@"已取消关机。"];return;}
+            NSDictionary *error=nil;NSAppleScript *script=[[NSAppleScript alloc]initWithSource:@"tell application \"System Events\" to shut down"];
+            [script executeAndReturnError:&error];[self result:!error message:error?@"系统未执行关机":@"正在关机"];
+        }];
 }
 - (void)performLocal:(NSString *)text generation:(NSUInteger)generation completion:(void (^)(BOOL,NSString *))done {
     NSString *key=text.lowercaseString,*answer=nil;
     if([@[@"本机ip",@"查看ip",@"查询本机ip",@"ipconfig",@"ifconfig"] containsObject:key])answer=localIPs();
     else if([@[@"hostname",@"电脑名",@"主机名"] containsObject:key])answer=NSProcessInfo.processInfo.hostName;
     else if([@[@"whoami",@"当前用户"] containsObject:key])answer=NSUserName();
-    else if([@[@"现在几点",@"今天几号",@"date",@"时间",@"日期"]containsObject:key])answer=[NSDateFormatter localizedStringFromDate:NSDate.date dateStyle:NSDateFormatterMediumStyle timeStyle:NSDateFormatterMediumStyle];
+    else if([@[@"现在几点",@"时间"] containsObject:key])answer=[NSDateFormatter localizedStringFromDate:NSDate.date dateStyle:NSDateFormatterNoStyle timeStyle:NSDateFormatterMediumStyle];
+    else if([@[@"今天几号",@"date",@"日期"] containsObject:key])answer=[NSDateFormatter localizedStringFromDate:NSDate.date dateStyle:NSDateFormatterMediumStyle timeStyle:NSDateFormatterNoStyle];
     else if([@[@"帮助",@"help"]containsObject:key])answer=[self toolHelp];
     if(answer){done(YES,answer);return;}
     for(NSString *prefix in @[@"打开一下",@"打开",@"启动",@"运行",@"open ",@"start "])if([key hasPrefix:prefix]){text=clean([text substringFromIndex:prefix.length]);break;}

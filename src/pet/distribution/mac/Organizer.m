@@ -1,5 +1,17 @@
 #import "Pet.h"
 
+static BOOL validOrganizer(id state){
+    if(!state)return YES;
+    if(![state isKindOfClass:NSDictionary.class]||![state[@"items"] isKindOfClass:NSArray.class]||
+       ![state[@"next"] isKindOfClass:NSNumber.class]||[state[@"next"] integerValue]<1)return NO;
+    for(id row in state[@"items"]){
+        if(![row isKindOfClass:NSDictionary.class]||![row[@"id"] isKindOfClass:NSNumber.class]||
+           [row[@"id"] integerValue]<1||[row[@"id"] integerValue]>=[state[@"next"] integerValue]||
+           ![row[@"text"] isKindOfClass:NSString.class]||![row[@"due"] isKindOfClass:NSNumber.class]||
+           !isfinite([row[@"due"] doubleValue])||[row[@"due"] doubleValue]<0)return NO;
+    }
+    return YES;
+}
 @implementation Pet (Organizer)
 - (void)weatherJSON:(NSString *)base params:(NSDictionary *)params generation:(NSUInteger)g completion:(void (^)(NSDictionary *))done {
     NSURLComponents *u=[NSURLComponents componentsWithString:base];NSMutableArray *query=[NSMutableArray array];
@@ -48,7 +60,8 @@
 }
 - (void)refreshReminders {
     [self.reminderTimer invalidate];self.reminderTimer=nil;
-    NSDictionary *state=[self.prefs dictionaryForKey:@"organizer"];
+    NSDictionary *state=[self.prefs objectForKey:@"organizer"];
+    if(!validOrganizer(state))return;
     NSArray *items=state[@"items"];if(!items.count)return;
     NSMutableArray *pending=[NSMutableArray array],*due=[NSMutableArray array];
     double now=NSDate.date.timeIntervalSince1970,next=0;
@@ -85,7 +98,8 @@
         *ok=url&&[NSWorkspace.sharedWorkspace openURL:url];return *ok?[@"已打开 " stringByAppendingString:url.lastPathComponent]:@"无法打开文件夹。";
     }
     BOOL reminder=[ident hasPrefix:@"remind_"];NSString *kind=reminder?@"提醒":@"待办";
-    NSDictionary *state=[self.prefs dictionaryForKey:@"organizer"];
+    NSDictionary *state=[self.prefs objectForKey:@"organizer"];
+    if(!validOrganizer(state)){*ok=NO;return @"提醒和待办记录格式异常，无法读写。原记录已保留。";}
     NSMutableArray *items=[state[@"items"] mutableCopy]?:[NSMutableArray array];NSInteger next=[state[@"next"] integerValue];if(next<=0)next=1;
     if([ident hasSuffix:@"_list"]){
         NSMutableArray *lines=[NSMutableArray array];
@@ -101,9 +115,13 @@
     }
     NSString *message=nil;
     if([ident hasSuffix:@"_add"]){
-        NSInteger mins=[action[@"minutes"] integerValue];double due=reminder?NSDate.date.timeIntervalSince1970+mins*60:0;
+        NSInteger mins=[action[@"minutes"] integerValue];double due=reminder?(action[@"due"]?[action[@"due"] doubleValue]:NSDate.date.timeIntervalSince1970+mins*60):0;
         [items addObject:@{@"id":@(next),@"due":@(due),@"text":value}];
         NSString *when=reminder?[NSString stringWithFormat:@"（%ld 分钟后）",(long)mins]:@"";
+        if(reminder&&action[@"due"]){
+            NSDateFormatter *fmt=[NSDateFormatter new];fmt.locale=[NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];fmt.timeZone=NSTimeZone.localTimeZone;fmt.dateFormat=@"yyyy-MM-dd HH:mm";
+            when=[NSString stringWithFormat:@"（%@）",[fmt stringFromDate:[NSDate dateWithTimeIntervalSince1970:due]]];
+        }
         message=[NSString stringWithFormat:@"已添加%@ #%ld：%@%@",kind,(long)next,value,when];next++;
     }else{
         NSInteger number=value.integerValue;

@@ -2,6 +2,9 @@
 #import "ChatShelf.h"
 #import <ApplicationServices/ApplicationServices.h>
 
+@interface CommandChip : NSButton
+@end
+
 typedef NS_ENUM(NSInteger, MusicState) { MusicAbsent, MusicPaused, MusicPlaying };
 MusicState readMusicState(NSMutableSet<NSNumber *> *heardPlayers);
 static inline double nowSeconds(void) { return NSProcessInfo.processInfo.systemUptime; }
@@ -18,9 +21,13 @@ static inline double nowSeconds(void) { return NSProcessInfo.processInfo.systemU
 @property(strong) id agentForm;
 @property(strong) NSPanel *agentSettings;
 @property(strong) NSURLSessionDataTask *agentTask;
+@property(strong) NSMutableSet<NSURLSessionDataTask *> *searchTasks;
 @property(strong) ChatShelf *chatShelf;
 @property(copy) NSString *pendingQuestion;
-@property BOOL rememberAnswer;
+@property BOOL rememberAnswer,lastStepOK;
+@property(strong) NSMutableArray<NSString *> *actionReceipts;
+@property(strong) NSDictionary *recentSearch;
+@property BOOL usedEvidenceLookup;
 @property(strong) NSDictionary *turnConfig;
 @property(strong) NSMutableSet<NSString *> *webSourceLinks;
 @property(strong) NSPanel *bubble;
@@ -43,15 +50,24 @@ static inline double nowSeconds(void) { return NSProcessInfo.processInfo.systemU
 
 @interface Pet (Agent)
 - (NSString *)toolHelp;
-- (NSString *)explicitBrowserQuery:(NSString *)input;
+- (NSDictionary *)explicitBrowserSearch:(NSString *)input;
+- (NSDictionary *)repeatBrowser:(NSString *)input;
+- (NSDictionary *)localOrganizer:(NSString *)input issue:(NSString **)issue;
+- (NSDictionary *)clockReminder:(NSString *)input now:(NSDate *)now issue:(NSString **)issue;
+- (NSString *)targetQuestion:(NSString *)text;
+- (NSInteger)recallIndex:(NSString *)input;
 - (void)runActions:(NSArray *)ids index:(NSUInteger)i lines:(NSMutableArray *)lines success:(BOOL)success generation:(NSUInteger)g;
 - (void)openAgentSettings;
 - (void)placeBubble;
 - (void)showBubble:(NSString *)message;
+- (void)showArchivedAnswer:(NSString *)message;
 - (void)closeBubble;
 - (void)askAgent:(NSString *)text generation:(NSUInteger)generation;
 @end
 
+FOUNDATION_EXPORT BOOL validSearchSummary(NSString *reply,NSUInteger count);
+FOUNDATION_EXPORT BOOL searchHasAnswer(NSString *reply);
+FOUNDATION_EXPORT NSString *searchEvidence(NSDictionary *source,NSString *query);
 @interface Pet (WebResearch)
 - (void)searchWeb:(NSString *)query news:(BOOL)news hosts:(NSArray *)hosts generation:(NSUInteger)g completion:(void (^)(NSArray *,NSString *))done;
 @end
@@ -63,6 +79,7 @@ static inline double nowSeconds(void) { return NSProcessInfo.processInfo.systemU
 @end
 
 @interface Pet (Commands)
+- (void)confirmShutdown:(NSUInteger)generation;
 - (void)performLocal:(NSString *)text generation:(NSUInteger)generation completion:(void (^)(BOOL,NSString *))done;
 - (void)result:(BOOL)ok message:(NSString *)message;
 - (void)submit:(id)sender;

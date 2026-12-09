@@ -21,7 +21,16 @@ sealed partial class Frog {
     DispatcherTimer reminderTimer;
     string OrganizerFile {get{return Path.Combine(Path.GetDirectoryName(settings),"organizer.json");}}
     OrganizerData LoadOrganizer(){
-        return File.Exists(OrganizerFile)?new JavaScriptSerializer().Deserialize<OrganizerData>(File.ReadAllText(OrganizerFile)):new OrganizerData();
+        if(!File.Exists(OrganizerFile))return new OrganizerData();
+        string json=File.ReadAllText(OrganizerFile);
+        OrganizerData data;
+        const string invalid="提醒和待办记录格式异常，无法读写。原记录已保留。";
+        try{data=new JavaScriptSerializer().Deserialize<OrganizerData>(json);}
+        catch(ArgumentException){throw new FormatException(invalid);}
+        catch(InvalidOperationException){throw new FormatException(invalid);}
+        if(data==null||data.Items==null||data.NextId<1||data.Items.Any(i=>i==null||i.Id<1||i.Id>=data.NextId||i.Text==null||i.DueUtc<0||i.DueUtc>DateTime.MaxValue.Ticks))
+            throw new FormatException(invalid);
+        return data;
     }
     void SaveOrganizer(OrganizerData data){
         string file=OrganizerFile;
@@ -53,7 +62,7 @@ sealed partial class Frog {
             }
             var next=data.Items.Where(item=>item.DueUtc>0).Select(item=>item.DueUtc).DefaultIfEmpty(0).Min();
             if(next>0)ArmReminder(TimeSpan.FromTicks(next-now).TotalSeconds);
-        }catch(IOException){ArmReminder(60);}catch(UnauthorizedAccessException){}catch(ArgumentException){}catch(InvalidOperationException){}
+        }catch(IOException){ArmReminder(60);}catch(UnauthorizedAccessException){}catch(ArgumentException){}catch(InvalidOperationException){}catch(FormatException){}
     }
     string Organize(DesktopAction action){
         var data=LoadOrganizer();bool reminder=action.Id.StartsWith("remind_",StringComparison.Ordinal);
@@ -65,10 +74,10 @@ sealed partial class Frog {
             return lines.Count==0?"没有未完成的"+kind+"。":string.Join("\n",lines);
         }
         if(action.Id.EndsWith("_add",StringComparison.Ordinal)){
-            long due=reminder?DateTime.UtcNow.AddMinutes(action.Minutes).Ticks:0;
+            long due=reminder?(action.DueLocal.HasValue?action.DueLocal.Value.ToUniversalTime():DateTime.UtcNow.AddMinutes(action.Minutes)).Ticks:0;
             var item=new OrganizerItem{Id=data.NextId++,Text=action.Value,DueUtc=due};
             data.Items.Add(item);SaveOrganizer(data);if(reminder)RefreshReminders();
-            return "已添加"+kind+" #"+item.Id+"："+item.Text+(reminder?"（"+action.Minutes+" 分钟后）":"");
+            return "已添加"+kind+" #"+item.Id+"："+item.Text+(reminder?"（"+(action.DueLocal.HasValue?action.DueLocal.Value.ToString("yyyy-MM-dd HH:mm"):action.Minutes+" 分钟后")+"）":"");
         }
         int id=int.Parse(action.Value,CultureInfo.InvariantCulture);
         if(data.Items.RemoveAll(item=>item.Id==id&&(item.DueUtc>0)==reminder)==0)throw new ArgumentException("找不到"+kind+" #"+id+"。");

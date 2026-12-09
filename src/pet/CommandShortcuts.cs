@@ -56,10 +56,13 @@ sealed class CommandShortcuts : DockPanel {
             trigger.Setters.Add(new Setter(Border.BackgroundProperty,Brushes.Gainsboro,"edge"));
             template.Triggers.Add(trigger);
         }
+        var pressed=new Trigger{Property=Button.IsPressedProperty,Value=true};
+        pressed.Setters.Add(new Setter(Border.BackgroundProperty,Brushes.Silver,"edge"));
+        template.Triggers.Add(pressed);
         return template;
     }
     static readonly ControlTemplate chipTemplate=CreateButtonTemplate();
-    static Button ButtonFor(string label){
+    internal static Button ButtonFor(object label){
         return new Button{Content=label,Template=chipTemplate,Height=24,FontSize=12,Margin=new Thickness(0,0,4,0),
             VerticalAlignment=VerticalAlignment.Top,Cursor=Cursors.Hand};
     }

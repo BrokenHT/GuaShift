@@ -71,7 +71,7 @@ static CGEventRef pressEvent(CGEventTapProxy proxy,CGEventType type,CGEventRef e
     Pet *pet=(__bridge Pet *)context;
     if(type==kCGEventTapDisabledByTimeout || type==kCGEventTapDisabledByUserInput) {
         if (pet.keyTap) CGEventTapEnable(pet.keyTap,true);
-    } else if(type==kCGEventKeyDown && !pet.panel.isKeyWindow && !pet.hidden) {
+    } else if(type==kCGEventKeyDown && !pet.panel.isKeyWindow && !pet.agentSettings.isKeyWindow && !pet.hidden) {
         UniChar chars[4];UniCharCount count=0;
         CGEventKeyboardGetUnicodeString(event,4,&count,chars);
         NSString *key=count==1 && chars[0]<128 ? [NSString stringWithCharacters:chars length:1] : @"";

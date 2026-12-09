@@ -70,6 +70,39 @@ static class DesktopCommands {
     }
     [DllImport("shlwapi.dll",CharSet=CharSet.Unicode)]
     static extern int AssocQueryString(uint flags,uint query,string association,string verb,StringBuilder result,ref uint length);
+    static string RegisteredPath(string exe){
+        string key=@"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\"+exe;
+        foreach(RegistryHive hive in new[]{RegistryHive.CurrentUser,RegistryHive.LocalMachine})
+            foreach(RegistryView view in new[]{RegistryView.Registry64,RegistryView.Registry32})
+                using(var baseKey=RegistryKey.OpenBaseKey(hive,view))
+                using(var sub=baseKey.OpenSubKey(key)){
+                    string path=sub==null?null:sub.GetValue(null) as string;
+                    if(path!=null){
+                        path=Environment.ExpandEnvironmentVariables(path.Trim().Trim('"'));
+                        if(Path.IsPathRooted(path)&&File.Exists(path)&&string.Equals(Path.GetExtension(path),".exe",StringComparison.OrdinalIgnoreCase))
+                            return path;
+                    }
+                }
+        return null;
+    }
+    internal static bool OpenInBrowser(string browser,Uri url){
+        string exe,relative;
+        switch(browser){
+            case "Safari":exe="Safari.exe";relative=@"Safari\Safari.exe";break;
+            case "Chrome":exe="chrome.exe";relative=@"Google\Chrome\Application\chrome.exe";break;
+            case "Edge":exe="msedge.exe";relative=@"Microsoft\Edge\Application\msedge.exe";break;
+            case "Firefox":exe="firefox.exe";relative=@"Mozilla Firefox\firefox.exe";break;
+            case "Brave":exe="brave.exe";relative=@"BraveSoftware\Brave-Browser\Application\brave.exe";break;
+            default:return false;
+        }
+        string path=RegisteredPath(exe);
+        if(path==null)foreach(var root in new[]{Environment.SpecialFolder.ProgramFiles,Environment.SpecialFolder.ProgramFilesX86,Environment.SpecialFolder.LocalApplicationData}){
+            string folder=Environment.GetFolderPath(root);if(!Path.IsPathRooted(folder))continue;
+            string candidate=Path.Combine(folder,relative);if(File.Exists(candidate)){path=candidate;break;}
+        }
+        if(path==null)return false;
+        using(Process.Start(new ProcessStartInfo(path,"\""+url.AbsoluteUri+"\""){UseShellExecute=false}))return true;
+    }
     internal static bool OpenApplication(string app) {
         string name;
         if(places.TryGetValue(app,out name))return StartFile(name);
@@ -87,18 +120,7 @@ static class DesktopCommands {
         if(!aliases.TryGetValue(app,out name)) name=app;
         if(Regex.IsMatch(name,@"^[\p{L}\p{N} ._+-]+$")) {
             string exe=name.EndsWith(".exe",StringComparison.OrdinalIgnoreCase)?name:name+".exe";
-            string key=@"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\"+exe;
-            foreach(RegistryHive hive in new[]{RegistryHive.CurrentUser,RegistryHive.LocalMachine})
-                foreach(RegistryView view in new[]{RegistryView.Registry64,RegistryView.Registry32})
-                    using(var baseKey=RegistryKey.OpenBaseKey(hive,view))
-                    using(var sub=baseKey.OpenSubKey(key)){
-                        string path=sub==null?null:sub.GetValue(null) as string;
-                        if(path!=null){
-                            path=Environment.ExpandEnvironmentVariables(path.Trim().Trim('"'));
-                            if(Path.IsPathRooted(path)&&File.Exists(path)&&string.Equals(Path.GetExtension(path),".exe",StringComparison.OrdinalIgnoreCase))
-                                return StartFile(path);
-                        }
-                    }
+            string installed=RegisteredPath(exe);if(installed!=null)return StartFile(installed);
         }
         // Resolve display names against the same application catalogue as Start.
         // Invoke the registered item itself. User text is never a command line.

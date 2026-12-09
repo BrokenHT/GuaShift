@@ -279,22 +279,55 @@ sealed partial class Frog {
         if(!ok)Gesture("sad");
     }
     async void SubmitCommand() {
+        try{await SubmitCommandCore();}
+        catch(IOException){ShowLocalError("本地记录无法读写，请检查存储空间和文件状态。");}
+        catch(UnauthorizedAccessException){ShowLocalError("奶蛙没有权限读写本地记录。");}
+        catch(FormatException error){ShowLocalError(error.Message);}
+    }
+    void ShowLocalError(string text){
+        if(commandWindow==null)return;
+        pendingQuestion=null;SetAgentAnswer(text);Gesture("sad");
+    }
+    async Task SubmitCommandCore() {
         if(commandWindow==null||checking||awaitingPower||powerCommitted)return;
         if(string.IsNullOrWhiteSpace(instruction.Text)){instruction.Focus();return;}
         HideHistory();CloseBubble();commandWindow.Height=94;PlaceCommandWindow(commandWindow);
         string submitted=instruction.Text.Trim();pendingQuestion=submitted;
-        string browserQuery=PetAgent.ExplicitBrowserQuery(submitted);
-        if(browserQuery.Length>0){
+        string reminderIssue;
+        var reminder=PetAgent.ClockReminder(submitted,DateTime.Now,out reminderIssue);
+        if(reminder==null&&reminderIssue==null)reminder=PetAgent.LocalOrganizer(submitted,delegate{return Archive.LastReceipt();},out reminderIssue);
+        if(reminder!=null||reminderIssue!=null){
             instruction.Clear();
-            try{FinishAnswer(RunPersonalTool(new DesktopAction{Id="browser_search",Value=browserQuery}));Gesture("ok");}
-            catch{FinishAnswer("无法打开默认浏览器。");Gesture("sad");}
+            if(reminderIssue!=null){FinishAnswer(reminderIssue);Gesture("think");return;}
+            try{string result=Organize(reminder);FinishAnswer(result,false,OperationReceipt(reminder,true,result));Gesture("ok");}
+            catch(ArgumentException invalid){FinishAnswer(invalid.Message);Gesture("sad");}
+            catch(IOException){FinishAnswer("提醒保存失败，请检查本地存储后重试。");Gesture("sad");}
+            catch(UnauthorizedAccessException){FinishAnswer("无法写入提醒，请检查本地存储权限。");Gesture("sad");}
+            return;
+        }
+        string clarification=PetAgent.TargetQuestion(submitted,delegate{return Archive.LastReply();});
+        if(clarification!=null){
+            instruction.Clear();FinishAnswer(clarification,true);Gesture("think");return;
+        }
+        int ordinal=PetAgent.RecallIndex(submitted);
+        if(ordinal!=0){instruction.Clear();try{FinishAnswer(Archive.Recall(ordinal));Gesture("ok");}catch{FinishAnswer("无法读取当前聊天记录。");Gesture("sad");}return;}
+        var browserSearch=PetAgent.ExplicitBrowserSearch(submitted);
+        var repeat=PetAgent.RepeatBrowser(submitted);
+        if(repeat!=null){
+            browserSearch=Archive.LastSearch(repeat.Browser);
+            if(browserSearch==null){instruction.Clear();FinishAnswer("这段聊天最近没有浏览器搜索。你想搜什么？");Gesture("think");return;}
+        }
+        if(browserSearch!=null){
+            instruction.Clear();
+            try{FinishAnswer(RunPersonalTool(browserSearch),false,ActionReceipt(browserSearch,true),browserSearch);Gesture("ok");}
+            catch{FinishAnswer("无法用"+(browserSearch.Browser??"默认浏览器")+"打开搜索结果，请确认浏览器已安装。",false,ActionReceipt(browserSearch,false),browserSearch);Gesture("sad");}
             return;
         }
         if(submitted=="待办列表"||submitted=="提醒列表"||submitted=="最近便签"){
             instruction.Clear();
             try{
                 var action=new DesktopAction{Id=submitted=="待办列表"?"todo_list":submitted=="提醒列表"?"remind_list":"recent_notes"};
-                FinishAnswer(action.Id=="recent_notes"?RunPersonalTool(action):Organize(action));Gesture("ok");
+                FinishAnswer(action.Id=="recent_notes"?RunPersonalTool(action):Organize(action),false,ActionReceipt(action,true));Gesture("ok");
             }catch{FinishAnswer("无法读取本机记录。");Gesture("sad");}
             return;
         }
@@ -327,7 +360,7 @@ sealed partial class Frog {
         if(commandWindow!=owner)return;
         checking=false;shortcuts.IsEnabled=true;send.IsEnabled=true;instruction.IsReadOnly=false;
         if(!opened && config!=null && config.Enabled){await AgentSubmit(config,submitted);return;}
-        FinishAnswer(opened?"已打开「"+app+"」。":error);
+        FinishAnswer(opened?"已打开「"+app+"」。":error,false,ActionReceipt(new DesktopAction{Id="launch_app",Value=app},opened));
         instruction.Clear();
         Gesture(opened?"ok":"sad");
     }

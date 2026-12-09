@@ -28,6 +28,9 @@ sealed class ChatHistory : IDisposable {
             if(!Rows("PRAGMA table_info(turns)").Any(r=>r[1]=="units")){
                 Rows("ALTER TABLE turns ADD COLUMN units INTEGER NOT NULL DEFAULT 0");
             }
+            var fields=Rows("PRAGMA table_info(turns)").Select(r=>r[1]).ToList();
+            foreach(string column in new[]{"receipt","search_term","search_browser"})
+                if(!fields.Contains(column))Rows("ALTER TABLE turns ADD COLUMN "+column+" TEXT");
             Rows("CREATE INDEX IF NOT EXISTS context_turns ON turns(chat,id) WHERE context=1");
             Rows("CREATE INDEX IF NOT EXISTS by_chat ON turns(chat,id)");
             Rows("CREATE TABLE IF NOT EXISTS chat_index(chat TEXT PRIMARY KEY,first_id INTEGER NOT NULL,last_id INTEGER NOT NULL)");
@@ -73,6 +76,30 @@ sealed class ChatHistory : IDisposable {
     internal void Append(string question,string answer,bool context){
         Rows("INSERT INTO turns(chat,q,a,context,units) VALUES(?,?,?,?,?)",Current,question,answer,context?"1":"0",(question.Length+answer.Length).ToString(CultureInfo.InvariantCulture));
     }
+    internal void AppendOperation(string question,string answer,string receipt,DesktopAction search){
+        Rows("INSERT INTO turns(chat,q,a,context,units,receipt,search_term,search_browser) VALUES(?,?,?,1,?,?,?,?)",Current,question,answer,
+            (receipt.Length+"本机操作".Length).ToString(CultureInfo.InvariantCulture),receipt,search==null?"":search.Value,search==null?"":search.Browser??"");
+    }
+    internal DesktopAction LastSearch(string preferred){
+        var rows=Rows("SELECT search_term,search_browser FROM (SELECT id,search_term,search_browser FROM turns WHERE chat=? ORDER BY id DESC LIMIT 10) WHERE length(search_term)>0 ORDER BY id DESC LIMIT 1",Current);
+        if(rows.Count==0)return null;
+        string browser=preferred??rows[0][1];
+        return new DesktopAction{Id="browser_search",Value=rows[0][0],Browser=string.IsNullOrEmpty(browser)||browser=="默认浏览器"?null:browser};
+    }
+    internal string Recall(int index){return RecallTurn(index,false);}
+    internal string RecallTurn(int index,bool reply){
+        string order=index>0?"ASC":"DESC";
+        var rows=Rows("SELECT "+(reply?"a":"q")+" FROM turns WHERE chat=? ORDER BY id "+order+" LIMIT 1 OFFSET ?",Current,(Math.Abs(index)-1).ToString(CultureInfo.InvariantCulture));
+        return rows.Count==0?(reply?"当前聊天里还没有这条回复。":"当前聊天里还没有这条用户消息。"):(reply?"我当时回复的是：\n":"你当时输入的是：\n")+rows[0][0];
+    }
+    internal string LastReceipt(){
+        var rows=Rows("SELECT coalesce(receipt,'') FROM turns WHERE chat=? ORDER BY id DESC LIMIT 1",Current);
+        return rows.Count==0?null:rows[0][0];
+    }
+    internal string LastReply(){
+        var rows=Rows("SELECT a FROM turns WHERE chat=? ORDER BY id DESC LIMIT 1",Current);
+        return rows.Count==0?null:rows[0][0];
+    }
     internal int RowCount(string chat){
         var rows=chat==null?Rows("SELECT count(*) FROM chat_index"):Rows("SELECT count(*) FROM turns WHERE chat=?",chat);
         return int.Parse(rows[0][0],CultureInfo.InvariantCulture);
@@ -88,14 +115,30 @@ sealed class ChatHistory : IDisposable {
         foreach(var row in Rows("SELECT id,units FROM turns WHERE chat=? AND context=1 ORDER BY id DESC LIMIT 10",Current)){
             int size=int.Parse(row[1],CultureInfo.InvariantCulture);
             if(size==0){var legacy=Rows("SELECT substr(q,1,20001),substr(a,1,20001) FROM turns WHERE id=?",row[0])[0];size=legacy[0].Length+legacy[1].Length;}
-            if(size>20000-used)break;
+            if(size>20000-used){
+                if(ids.Count==0){ids.Add(row[0]);used=20000;}
+                break;
+            }
             ids.Add(row[0]);used+=size;
         }
         return ids;
     }
+    static string Excerpt(string text,int limit){
+        if(text.Length<=limit)return text;
+        const string gap="\n〔中间内容已省略〕\n";
+        int head=(limit-gap.Length)/2,tail=text.Length-(limit-gap.Length-head);
+        if(head>0&&char.IsHighSurrogate(text[head-1]))head--;
+        if(tail<text.Length&&char.IsLowSurrogate(text[tail]))tail++;
+        return text.Substring(0,head)+gap+text.Substring(tail);
+    }
     internal List<string[]> Context(){
         int used;var ids=Window(out used);
         if(ids.Count==0)return new List<string[]>();
-        return Rows("SELECT q,a FROM turns WHERE chat=? AND context=1 AND id>=? AND id<=? ORDER BY id",Current,ids.Last(),ids.First());
+        var turns=Rows("SELECT CASE WHEN length(receipt)>0 THEN '本机操作' ELSE q END,coalesce(nullif(receipt,''),a) FROM turns WHERE chat=? AND context=1 AND id>=? AND id<=? ORDER BY id",Current,ids.Last(),ids.First());
+        foreach(var turn in turns)if(turn[0].Length+turn[1].Length>20000){
+            int askLimit=Math.Min(turn[0].Length,Math.Max(10000,20000-turn[1].Length));
+            turn[0]=Excerpt(turn[0],askLimit);turn[1]=Excerpt(turn[1],20000-turn[0].Length);
+        }
+        return turns;
     }
 }

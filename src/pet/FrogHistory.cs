@@ -81,10 +81,10 @@ sealed partial class Frog {
     }
     List<string[]> CurrentContext(){return Archive.Context();}
     void RefreshRing(){try{UpdateRing();}catch{contextRing.ToolTip="无法读取聊天记录";}}
-    void FinishAnswer(string message,bool context=false){
+    void FinishAnswer(string message,bool context=false,string receipt=null,DesktopAction search=null){
         SetAgentAnswer(message);
         if(pendingQuestion==null)return;
-        try{Archive.Append(pendingQuestion,message,context);UpdateRing();}
+        try{if(receipt==null)Archive.Append(pendingQuestion,message,context);else Archive.AppendOperation(pendingQuestion,message,receipt,search);UpdateRing();}
         catch{SetAgentAnswer(message+"\n（本次回复未能保存到聊天记录。）");}
         pendingQuestion=null;
     }
@@ -132,7 +132,7 @@ sealed partial class Frog {
             Data=Geometry.Parse("M 2,10 L 10,2 L 13,5 L 5,13 L 1,14 Z M 8,4 L 11,7")};
         var label=new StackPanel{Orientation=Orientation.Horizontal};label.Children.Add(pencil);
         label.Children.Add(new TextBlock{Text="新聊天",Margin=new Thickness(5,0,0,0)});
-        var fresh=HistoryButton(label,"新聊天");fresh.HorizontalAlignment=HorizontalAlignment.Left;chatDrawer.Children.Add(fresh);
+        var fresh=CommandShortcuts.ButtonFor(label);fresh.ToolTip="新聊天";System.Windows.Automation.AutomationProperties.SetName(fresh,"新聊天");fresh.HorizontalAlignment=HorizontalAlignment.Left;chatDrawer.Children.Add(fresh);
         drawerShell=new Border{Visibility=Visibility.Collapsed,Child=chatDrawer,Margin=new Thickness(0,3,0,0),Padding=new Thickness(10,5,10,4),Background=Brushes.White,BorderBrush=Brushes.Silver,BorderThickness=new Thickness(2),CornerRadius=new CornerRadius(18)};
         DockPanel.SetDock(drawerShell,Dock.Bottom);surface.Children.Insert(0,drawerShell);
         fresh.Click+=delegate{ChooseChat(null,null);};
@@ -215,7 +215,7 @@ sealed partial class Frog {
             if(turn!=null){var rows=h.Rows("SELECT a FROM turns WHERE chat=? AND id=?",id,turn);if(rows.Count==0)return;answer=rows[0][0];}
             h.Select(id??Guid.NewGuid().ToString("N"));UpdateRing();
             HideHistory();CloseBubble();instruction.Clear();reply.Text="和奶蛙说句话…";
-            if(answer!=null){SetAgentAnswer(answer);answerPane.ScrollToTop();}
+            if(answer!=null){sourceLinks.UnionWith(PetAgent.ArchivedLinks(answer));SetAgentAnswer(answer);answerPane.ScrollToTop();}
             instruction.Focus();
         }}catch{SetAgentAnswer("无法读取聊天记录。");}
     }

@@ -333,7 +333,7 @@ sealed partial class Frog : Window
         return 0;
     }
     void OnPress(int vk,long now) {
-        if(ChangingHeadset || laughStart>=0 || requestedGesture!=null || visibleGesture!=null || (commandWindow!=null&&commandWindow.IsActive) || trayHidden || WindowState==WindowState.Minimized)return;
+        if((agentWindow!=null&&agentWindow.IsActive) || ChangingHeadset || laughStart>=0 || requestedGesture!=null || visibleGesture!=null || (commandWindow!=null&&commandWindow.IsActive) || trayHidden || WindowState==WindowState.Minimized)return;
         nextGlance=now+IdleDelay;
         if(turn>0 && glance!=Glance.Interrupted) {
             glance=Glance.Interrupted;returnFrom=turn;glanceStart=now;

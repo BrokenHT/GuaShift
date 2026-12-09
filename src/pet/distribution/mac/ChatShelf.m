@@ -126,6 +126,8 @@
         [self rows:@"CREATE TABLE IF NOT EXISTS turns(id INTEGER PRIMARY KEY,chat TEXT NOT NULL,q TEXT NOT NULL,a TEXT NOT NULL,context INTEGER NOT NULL,units INTEGER NOT NULL DEFAULT 0)" bind:@[]];
         BOOL hasUnits=NO;for(NSArray *column in [self rows:@"PRAGMA table_info(turns)" bind:@[]])if([column[1] isEqual:@"units"])hasUnits=YES;
         if(!hasUnits)[self rows:@"ALTER TABLE turns ADD COLUMN units INTEGER NOT NULL DEFAULT 0" bind:@[]];
+        NSMutableSet *columns=[NSMutableSet set];for(NSArray *r in [self rows:@"PRAGMA table_info(turns)" bind:@[]])[columns addObject:r[1]];
+        for(NSString *key in @[@"receipt",@"search_term",@"search_browser"])if(![columns containsObject:key])[self rows:[@"ALTER TABLE turns ADD COLUMN " stringByAppendingFormat:@"%@ TEXT",key] bind:@[]];
         [self rows:@"CREATE INDEX IF NOT EXISTS context_turns ON turns(chat,id) WHERE context=1" bind:@[]];
         [self rows:@"CREATE INDEX IF NOT EXISTS by_chat ON turns(chat,id)" bind:@[]];
         [self rows:@"CREATE TABLE IF NOT EXISTS chat_index(chat TEXT PRIMARY KEY,first_id INTEGER NOT NULL,last_id INTEGER NOT NULL)" bind:@[]];
@@ -147,20 +149,59 @@
     for(NSArray *r in rows){
         NSUInteger size=[r[1] integerValue];
         if(!size){NSArray *legacy=[self rows:@"SELECT substr(q,1,20001),substr(a,1,20001) FROM turns WHERE id=?" bind:@[r[0]]].firstObject;size=[legacy[0] length]+[legacy[1] length];}
-        if(size>20000-used)break;used+=size;[pairs addObject:r[0]];
+        if(size>20000-used){if(!pairs.count){[pairs addObject:r[0]];used=20000;}break;}used+=size;[pairs addObject:r[0]];
     }
     self.ring.remaining=1-MAX(pairs.count/10.,used/20000.);
     self.ring.toolTip=rows?[NSString stringWithFormat:@"上下文（已使用 / 总共）\n字符：%@ / 20,000\n对话：%lu / 10 轮",[NSNumberFormatter localizedStringFromNumber:@(used) numberStyle:NSNumberFormatterDecimalStyle],(unsigned long)pairs.count]:@"无法读取聊天记录";
     [self.ring setNeedsDisplay:YES];return pairs;
 }
+- (NSDictionary *)lastSearch:(NSString *)browser {
+    if(!self.active)return nil;
+    NSArray *r=[self rows:@"SELECT search_term,search_browser FROM (SELECT id,search_term,search_browser FROM turns WHERE chat=? ORDER BY id DESC LIMIT 10) WHERE length(search_term)>0 ORDER BY id DESC LIMIT 1" bind:@[self.active]].firstObject;
+    if(!r)return nil;
+    return @{@"id":@"browser_search",@"value":r[0],@"browser":[browser isEqual:@"默认浏览器"]?@"":(browser.length?browser:r[1])};
+}
+- (NSString *)recall:(NSInteger)index {return [self recallTurn:index reply:NO];}
+- (NSString *)recallTurn:(NSInteger)index reply:(BOOL)reply {
+    if(!self.active||!index)return @"无法读取当前聊天记录。";
+    NSString *sql=[NSString stringWithFormat:@"SELECT %@ FROM turns WHERE chat=? ORDER BY id %@ LIMIT 1 OFFSET ?",reply?@"a":@"q",index>0?@"ASC":@"DESC"];
+    NSArray *rows=[self rows:sql bind:@[self.active,@(labs(index)-1).stringValue]];
+    if(!rows)return @"无法读取当前聊天记录。";
+    return rows.count?[(reply?@"我当时回复的是：\n":@"你当时输入的是：\n") stringByAppendingString:rows[0][0]]:(reply?@"当前聊天里还没有这条回复。":@"当前聊天里还没有这条用户消息。");
+}
+- (NSString *)lastReceipt {
+    return self.active?[[self rows:@"SELECT coalesce(receipt,'') FROM turns WHERE chat=? ORDER BY id DESC LIMIT 1" bind:@[self.active]].firstObject firstObject]:nil;
+}
+- (NSString *)lastReply {
+    return self.active?[[self rows:@"SELECT a FROM turns WHERE chat=? ORDER BY id DESC LIMIT 1" bind:@[self.active]].firstObject firstObject]:nil;
+}
+static NSString *contextExcerpt(NSString *text,NSInteger limit){
+    if(text.length<=limit)return text;
+    NSString *gap=@"\n〔中间内容已省略〕\n";
+    NSInteger head=(limit-gap.length)/2,tail=text.length-(limit-gap.length-head);
+    if(head>0&&CFStringIsSurrogateHighCharacter([text characterAtIndex:head-1]))head--;
+    if(tail<text.length&&CFStringIsSurrogateLowCharacter([text characterAtIndex:tail]))tail++;
+    return [NSString stringWithFormat:@"%@%@%@",[text substringToIndex:head],gap,[text substringFromIndex:tail]];
+}
 - (NSArray *)contextMessages {
     NSArray *ids=[self windowIDs];NSMutableArray *messages=[NSMutableArray array];
     if(!ids.count)return messages;
-    NSArray *turns=[self rows:@"SELECT q,a FROM turns WHERE chat=? AND context=1 AND id>=? AND id<=? ORDER BY id" bind:@[self.active,ids.lastObject,ids.firstObject]];
-    for(NSArray *r in turns){[messages addObject:@{@"role":@"user",@"content":r[0]}];[messages addObject:@{@"role":@"assistant",@"content":r[1]}];}return messages;
+    NSArray *turns=[self rows:@"SELECT CASE WHEN length(receipt)>0 THEN '本机操作' ELSE q END,coalesce(nullif(receipt,''),a) FROM turns WHERE chat=? AND context=1 AND id>=? AND id<=? ORDER BY id" bind:@[self.active,ids.lastObject,ids.firstObject]];
+    for(NSArray *r in turns){
+        NSString *q=r[0],*a=r[1];
+        if(q.length+a.length>20000){
+            NSInteger askLimit=MIN((NSInteger)q.length,MAX(10000,20000-(NSInteger)a.length));
+            q=contextExcerpt(q,askLimit);a=contextExcerpt(a,20000-q.length);
+        }
+        [messages addObject:@{@"role":@"user",@"content":q}];[messages addObject:@{@"role":@"assistant",@"content":a}];
+    }
+    return messages;
 }
 - (BOOL)saveQuestion:(NSString *)question answer:(NSString *)answer context:(BOOL)context {
-    BOOL ok=self.active&&[self rows:@"INSERT INTO turns(chat,q,a,context,units) VALUES(?,?,?,?,?)" bind:@[self.active,question,answer,context?@"1":@"0",[@(question.length+answer.length) stringValue]]];
+    NSString *receipt=context?@"":[self.pet.actionReceipts componentsJoinedByString:@"\n"]?:@"";
+    NSDictionary *search=self.pet.recentSearch;
+    NSUInteger units=receipt.length?receipt.length+[@"本机操作" length]:question.length+answer.length;
+    BOOL ok=self.active&&[self rows:@"INSERT INTO turns(chat,q,a,context,units,receipt,search_term,search_browser) VALUES(?,?,?,?,?,?,?,?)" bind:@[self.active,question,answer,(context||receipt.length)?@"1":@"0",@(units).stringValue,receipt,search[@"value"]?:@"",search[@"browser"]?:@""]];
     [self windowIDs];return ok;
 }
 - (void)cancelDismiss {[self.dismissTimer invalidate];self.dismissTimer=nil;}
@@ -217,7 +258,8 @@
             row.leave=^{if(weak.hoveredRow==weakRow)[weak scheduleDismiss];};return row;
         }];[self.drawer addSubview:list];
     }else{NSTextField *empty=[NSTextField labelWithString:@"还没有聊天记录"];empty.frame=NSMakeRect(18,82,230,22);[self.drawer addSubview:empty];}
-    NSButton *new=[self button:@"新聊天" frame:NSMakeRect(15,5,90,24) action:@selector(startChat:) parent:self.drawer];
+    NSButton *new=[CommandChip buttonWithTitle:@"新聊天" target:self action:@selector(startChat:)];
+    new.frame=NSMakeRect(15,5,90,24);new.bezelStyle=NSBezelStyleRoundRect;new.controlSize=NSControlSizeSmall;[self.drawer addSubview:new];
     new.image=[NSImage imageWithSystemSymbolName:@"pencil" accessibilityDescription:nil];new.imagePosition=NSImageLeft;
 }
 - (void)removeChat:(NSButton *)button {
@@ -262,7 +304,7 @@
     if(![self rows:@"UPDATE selected SET chat=? WHERE slot=1" bind:@[ident]]){[self.pet showBubble:@"无法切换聊天。"];return;}
     self.active=ident;self.pet.submission++;[self collapse];[self.pet closeBubble];[self windowIDs];
     self.pet.input.stringValue=@"";[self.pet.panel makeFirstResponder:self.pet.input];
-    if(answer){[self.pet showBubble:answer];[(NSTextView *)self.pet.bubbleScroll.documentView scrollRangeToVisible:NSMakeRange(0,0)];}
+    if(answer)[self.pet showArchivedAnswer:answer];
 }
 - (void)choose:(NSButton *)b {[self switchTo:b.identifier answer:nil];}
 - (void)startChat:(id)sender {[self switchTo:NSUUID.UUID.UUIDString answer:nil];}

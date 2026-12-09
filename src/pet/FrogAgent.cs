@@ -91,7 +91,7 @@ sealed partial class Frog {
         bubble.Top=Math.Max(min.Y,Math.Min(max.Y-bubble.Height,above?y-bubble.Height:y));
         bubbleShell.CornerRadius=new CornerRadius(!above&&!left?0:15,!above&&left?0:15,above&&left?0:15,above&&!left?0:15);
     }
-    void PaintBubble(string message){
+    void PaintBubble(string message,bool follow=false){
         if(commandWindow==null)return;
         bool create=bubble==null;
         if(create){
@@ -117,11 +117,11 @@ sealed partial class Frog {
         measured.MaxTextWidth=264;
         bubble.Width=Math.Max(104,Math.Min(310,Math.Ceiling(measured.WidthIncludingTrailingWhitespace)+45));
         bubble.Height=Math.Max(42,Math.Min(162,Math.Ceiling(measured.Height)+26));
-        PlaceBubble();if(create)bubble.Show();answerPane.ScrollToEnd();
+        PlaceBubble();if(create)bubble.Show();if(follow)answerPane.ScrollToEnd();else answerPane.ScrollToTop();
     }
-    void SetAgentAnswer(string message){
+    void SetAgentAnswer(string message,bool follow=false){
         if(dotsTimer!=null){dotsTimer.Stop();dotsTimer=null;}
-        PaintBubble(message);
+        PaintBubble(message,follow);
     }
     void StartThinkingBubble(){
         SetAgentAnswer("思考中.");int dots=1;
@@ -132,12 +132,13 @@ sealed partial class Frog {
     Func<Uri,bool> openWeb=delegate(Uri address){
         using(Process.Start(new ProcessStartInfo(address.AbsoluteUri){UseShellExecute=true}))return true;
     };
+    Func<string,Uri,bool> openInBrowser=DesktopCommands.OpenInBrowser;
     string RunPersonalTool(DesktopAction action){
         if(action.Id=="browser_search"||action.Id=="open_url"){
             bool search=action.Id=="browser_search";
             var url=new Uri(search?"https://www.bing.com/search?q="+Uri.EscapeDataString(action.Value):action.Value);
-            if(!openWeb(url))throw new IOException();
-            return search?"已在浏览器搜索「"+action.Value+"」。":"已在浏览器打开 "+url.Host+"。";
+            if(!(action.Browser==null?openWeb(url):openInBrowser(action.Browser,url)))throw new IOException();
+            string target=action.Browser??"浏览器";return search?"已在"+target+"搜索「"+action.Value+"」。":"已在"+target+"打开 "+url.Host+"。";
         }
         var folder=Path.Combine(Path.GetDirectoryName(settings),"notes");
         if(action.Id=="save_note"){
@@ -153,28 +154,54 @@ sealed partial class Frog {
         var recent=Directory.Exists(folder)?Directory.EnumerateFiles(folder,"*.txt").OrderByDescending(p=>p,StringComparer.Ordinal).Take(5).ToArray():new string[0];
         return recent.Length==0?"还没有便签。":string.Join("\n",recent.Select(path=>"• "+File.ReadAllText(path)));
     }
+    static string OperationReceipt(DesktopAction action,bool ok,string result){
+        if(ok&&(action.Id=="remind_add"||action.Id=="todo_add")){
+            var m=System.Text.RegularExpressions.Regex.Match(result??"",@"^已添加(?:提醒|待办) #[1-9][0-9]*(?=：)");
+            if(m.Success)return m.Value;
+        }
+        return ActionReceipt(action,ok);
+    }
+    static string ActionReceipt(DesktopAction action,bool ok){
+        string name=action.Id=="launch_app"?"打开应用「"+action.Value+"」":PetAgent.Name(action.Id);
+        if(action.Browser!=null)name+="（"+action.Browser+"）";
+        return name+(ok?"：已完成。":action.Id=="launch_app"?"：未找到或未能启动。":"：未完成。");
+    }
     async Task AgentSubmit(AgentSettings config,string text){
         var owner=commandWindow;
         using(var cancel=new CancellationTokenSource()){
             sourceLinks.Clear();
             agentRequest=cancel;checking=true;shortcuts.IsEnabled=send.IsEnabled=false;instruction.IsReadOnly=true;Gesture("think");
-            bool remember=false,ok=true,confirm=false;string result;
+            bool remember=false,ok=true,confirm=false,lookupUsed=false;string result;
+            var receipts=new List<string>();DesktopAction lastSearch=null;
             try{
                 StartThinkingBubble();
                 var progress=new Progress<string>(part=>{
-                    if(commandWindow==owner && agentRequest==cancel && !cancel.IsCancellationRequested)SetAgentAnswer(part);
+                    if(commandWindow==owner && agentRequest==cancel && !cancel.IsCancellationRequested)SetAgentAnswer(part,true);
                 });
                 var history=CurrentContext();
-                var parsed=await PetAgent.AskWithHistory(config,text,cancel.Token,false,progress,history);
+                var direct=PetAgent.DirectResearch(text);
+                var parsed=direct!=null?new AgentReply{Actions=new[]{direct}}:await PetAgent.AskWithHistory(config,text,cancel.Token,false,progress,history);
                 remember=parsed.Actions==null||parsed.Actions.All(a=>a.Id=="search_web"||a.Id=="search_news");
                 if(cancel.IsCancellationRequested||commandWindow!=owner)return;
                 result=parsed.Text;
                 if(parsed.Actions!=null){
                     var lines=new List<string>();
-                    foreach(var action in parsed.Actions){
+                    bool conditional=PetAgent.Conditional(text),lastStepOK=false;
+                    foreach(var planned in parsed.Actions){
+                        var action=planned;
                         string id=action.Id;
                         if(commandWindow!=owner||cancel.IsCancellationRequested)return;
                         string name=PetAgent.Name(id);
+                        if(!ok&&(conditional||action.AfterSuccess)){
+                            string skipped="跳过「"+name+"」，前面的步骤没有成功。";lines.Add(skipped);receipts.Add(skipped);lastStepOK=false;continue;
+                        }
+                        if(id=="repeat_browser_search"){
+                            action=Archive.LastSearch(action.Browser);
+                            if(action==null){ok=false;lastStepOK=false;lines.Add("这段聊天最近没有浏览器搜索。你想搜什么？");receipts.Add(ActionReceipt(planned,false));continue;}
+                            id=action.Id;
+                        }
+                        if(id=="browser_search")lastSearch=action;
+                        bool previousOK=ok;ok=true;
                         switch(id){
                             case "search_web":case "search_news":
                                 SetAgentAnswer("正在查找网页…");
@@ -184,15 +211,40 @@ sealed partial class Frog {
                                     if(sources.Length==0){ok=false;lines.Add("没有找到可用的搜索资料，可以换个关键词再试。");break;}
                                     SetAgentAnswer("正在整理 "+sources.Length+" 条搜索结果…");
                                     string summary;
-                                    try{summary=await PetAgent.SummarizeWithHistory(config,text,sources,cancel.Token,progress,history);}
+                                    try{
+                                        var review=await PetAgent.ReviewSources(config,text,action.Value,sources,!lookupUsed,cancel.Token,progress,history);
+                                        if(review.EvidenceAspect!=null){
+                                            lookupUsed=true;
+                                            string query=PetAgent.EvidenceQuery(action.Value,text,review);
+                                            if(commandWindow!=owner||cancel.IsCancellationRequested)return;
+                                            if(query!=action.Value){
+                                                SetAgentAnswer("正在补查："+query);
+                                                try{
+                                                    var extra=await (id=="search_news"?WebResearch.News(query,cancel.Token):searchWeb(query,cancel.Token));
+                                                    sources=WebResearch.MergeEvidence(sources,extra);
+                                                }catch(OperationCanceledException){throw;}catch(System.Net.Http.HttpRequestException){}catch(IOException){}
+                                            }
+                                            if(commandWindow!=owner||cancel.IsCancellationRequested)return;
+                                            review=await PetAgent.ReviewSources(config,text,action.Value,sources,false,cancel.Token,progress,history);
+                                        }
+                                        summary=review.Actions==null?review.Text:null;
+                                        if(!WebResearch.ValidSummary(summary,sources.Length))throw new InvalidDataException();
+                                    }
                                     catch(OperationCanceledException){throw;}
-                                    catch{ok=false;summary="暂时没能生成总结。搜索结果摘要：\n"+string.Join("\n",sources.Take(3).Select(s=>"["+s.id+"] "+s.snippet));}
+                                    catch{ok=false;summary=WebResearch.EvidenceSummary(sources,action.Value);}
                                     if(commandWindow!=owner||cancel.IsCancellationRequested)return;
                                     foreach(var source in sources)sourceLinks.Add(source.url);
                                     lines.Add(summary+"\n\n来源（点击网址查看）\n"+string.Join("\n",sources.Select(s=>"["+s.id+"] "+s.title+(string.IsNullOrEmpty(s.published)?"":" · "+s.published)+"\n"+s.url)));
                                 }catch(OperationCanceledException){throw;}
                                 catch{ok=false;lines.Add("暂时无法获取网页搜索资料，请稍后再试。");}
                                 break;
+                            case "copy_result":case "save_result":
+                                string resultText=action.Value=="last_reply"?Archive.LastReply():lastStepOK?lines.LastOrDefault():null;
+                                if(string.IsNullOrEmpty(resultText)){ok=false;lines.Add(action.Value=="last_reply"?"这段聊天还没有上一条回复。":"上一步没有成功，未写入结果。");break;}
+                                var write=new DesktopAction{Id=id=="copy_result"?"clipboard_copy":"save_note",Value=resultText};
+                                try{lines.Add(id=="copy_result"?DesktopUtility(write):await Task.Run(()=>RunPersonalTool(write)));}
+                                catch{ok=false;lines.Add("未能"+name+"。");}break;
+                            case "recall_message":case "recall_reply":lines.Add(Archive.RecallTurn(int.Parse(action.Value),id=="recall_reply"));break;
                             case "weather":
                                 try{lines.Add(await CityWeather.Read(action.Value,cancel.Token));}
                                 catch{ok=false;lines.Add("未能读取「"+action.Value+"」的天气，请检查网络或换一个城市名。");}break;
@@ -214,7 +266,7 @@ sealed partial class Frog {
                                 }catch{ok=false;lines.Add("无法打开"+name+"。");}break;
                             case "browser_search":case "open_url":case "save_note":case "recent_notes":
                                 try{lines.Add(await Task.Run(()=>RunPersonalTool(action)));}
-                                catch{ok=false;lines.Add("未能完成「"+name+"」。");}
+                                catch{ok=false;lines.Add(action.Browser==null?"未能完成「"+name+"」。":"无法用"+action.Browser+"打开网页，请确认浏览器已安装。");}
                                 break;
                             case "power":confirm=true;break;
                             case "unsupported":ok=false;lines.Add("这项操作我还做不到。");break;
@@ -224,6 +276,7 @@ sealed partial class Frog {
                                 bool started=false;try{started=await Task.Run(()=>openApp(name));}catch{}
                                 lines.Add((started?"已打开":"未能打开")+"「"+name+"」。");ok &= started;break;
                         }
+                        receipts.Add(OperationReceipt(action,ok,lines.LastOrDefault()));lastStepOK=ok;ok &= previousOK;
                     }
                     result=string.Join("\n",lines);
                 }
@@ -232,7 +285,7 @@ sealed partial class Frog {
             if(commandWindow!=owner||cancel.IsCancellationRequested)return;
             instruction.Clear();
             if(confirm){awaitingPower=true;SetAgentAnswer("保存好了吗？现在关机？");PowerControls(true);cancelPower.Focus();return;}
-            reply.Text="和奶蛙说句话…";FinishAnswer(result,remember&&ok);answerPane.ScrollToTop();Gesture(ok?"ok":"sad");
+            reply.Text="和奶蛙说句话…";FinishAnswer(result,remember&&ok,receipts.Count==0||remember&&ok?null:string.Join("\n",receipts),lastSearch);answerPane.ScrollToTop();Gesture(ok?"ok":"sad");
         }
     }
 }
