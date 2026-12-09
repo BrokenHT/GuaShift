@@ -73,6 +73,10 @@ sealed class ChatHistory : IDisposable {
     internal void Append(string question,string answer,bool context){
         Rows("INSERT INTO turns(chat,q,a,context,units) VALUES(?,?,?,?,?)",Current,question,answer,context?"1":"0",(question.Length+answer.Length).ToString(CultureInfo.InvariantCulture));
     }
+    internal int RowCount(string chat){
+        var rows=chat==null?Rows("SELECT count(*) FROM chat_index"):Rows("SELECT count(*) FROM turns WHERE chat=?",chat);
+        return int.Parse(rows[0][0],CultureInfo.InvariantCulture);
+    }
     internal List<string[]> Chats(int offset){
         return Rows("SELECT s.chat,substr(t.q,1,55) FROM chat_index s JOIN turns t ON t.id=s.first_id ORDER BY s.last_id DESC LIMIT 4 OFFSET ?",offset.ToString(CultureInfo.InvariantCulture));
     }

@@ -9,6 +9,35 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 
+// The canvas defines the native scroll range; only rows touching the viewport need controls.
+sealed class HistoryScroll : ScrollViewer {
+    readonly Canvas canvas=new Canvas();
+    readonly int count,height;
+    readonly Func<int,List<string[]>> read;
+    readonly Func<string[],FrameworkElement> make;
+    readonly Dictionary<int,FrameworkElement> shown=new Dictionary<int,FrameworkElement>();
+    int previous=-1;
+    internal HistoryScroll(int count,int height,Func<int,List<string[]>> read,Func<string[],FrameworkElement> make){
+        this.count=count;this.height=height;this.read=read;this.make=make;
+        Height=Math.Min(3,count)*height;Content=canvas;canvas.Height=(double)count*height;
+        CanContentScroll=false;VerticalScrollBarVisibility=ScrollBarVisibility.Auto;HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled;
+        ScrollChanged+=delegate{Refresh();};Loaded+=delegate{Refresh();};
+    }
+    void Refresh(){
+        int first=Math.Max(0,Math.Min(count-1,(int)(VerticalOffset/height)));
+        if(count==0)return;
+        if(first!=previous){
+            var rows=read(first);
+            foreach(int key in shown.Keys.Where(i=>i<first||i>=first+rows.Count).ToArray()){canvas.Children.Remove(shown[key]);shown.Remove(key);}
+            for(int n=0;n<rows.Count;n++){
+                int i=first+n;if(shown.ContainsKey(i))continue;
+                var row=make(rows[n]);row.Height=height;Canvas.SetTop(row,(double)i*height);shown.Add(i,row);canvas.Children.Add(row);
+            }
+            previous=first;
+        }
+        foreach(var row in shown.Values)row.Width=Math.Max(1,ViewportWidth);
+    }
+}
 sealed class ContextRing : FrameworkElement {
     public double Remaining=1;
     protected override void OnRender(DrawingContext dc){
@@ -34,7 +63,8 @@ sealed partial class Frog {
     Border drawerShell;
     Popup questionPopup;
     Button chatToggle;
-    int chatOffset,questionOffset;
+    FrameworkElement hoveredRow;
+    System.Windows.Threading.DispatcherTimer previewTimer;
     string previewChat,pendingQuestion;
     ChatHistory archive;
     ChatHistory Archive {get{return archive??(archive=new ChatHistory(Path.GetDirectoryName(settings)));}}
@@ -59,11 +89,25 @@ sealed partial class Frog {
         pendingQuestion=null;
     }
     void HideHistory(){
-        if(questionPopup!=null){questionPopup.IsOpen=false;questionPopup=null;}
-        previewChat=null;
+        CloseQuestions();
         if(drawerShell!=null)drawerShell.Visibility=Visibility.Collapsed;
         if(chatToggle!=null)SetArrow(false);
         if(commandWindow!=null&&shortcuts!=null&&!shortcuts.Managing){commandWindow.Height=94;PlaceCommandWindow(commandWindow);}
+    }
+    void CloseQuestions(){
+        if(previewTimer!=null){previewTimer.Stop();previewTimer=null;}
+        if(questionPopup!=null){questionPopup.IsOpen=false;questionPopup=null;}
+        hoveredRow=null;previewChat=null;
+    }
+    void ScheduleQuestionClose(){
+        if(questionPopup==null)return;
+        if(previewTimer!=null)previewTimer.Stop();
+        previewTimer=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromMilliseconds(300)};
+        previewTimer.Tick+=delegate{
+            previewTimer.Stop();previewTimer=null;
+            if((hoveredRow==null||!hoveredRow.IsMouseOver)&&questionPopup!=null&&!questionPopup.Child.IsMouseOver)CloseQuestions();
+        };
+        previewTimer.Start();
     }
     bool HistoryBusy(){return checking||awaitingPower||powerCommitted;}
     void SetArrow(bool open){
@@ -76,7 +120,7 @@ sealed partial class Frog {
     }
     void SetupHistory(DockPanel panel,DockPanel surface,StackPanel actions){
         chatToggle=HistoryButton("▼","展开或收起聊天记录");chatToggle.Width=24;chatToggle.Height=24;chatToggle.Foreground=Brushes.White;chatToggle.Margin=new Thickness(0,0,5,0);
-        var disc=new FrameworkElementFactory(typeof(Border));disc.SetValue(Border.BackgroundProperty,Brushes.Silver);disc.SetValue(Border.CornerRadiusProperty,new CornerRadius(12));
+        var disc=new FrameworkElementFactory(typeof(Border));disc.SetValue(Border.BackgroundProperty,Brushes.Black);disc.SetValue(Border.CornerRadiusProperty,new CornerRadius(12));
         var glyph=new FrameworkElementFactory(typeof(ContentPresenter));glyph.SetValue(FrameworkElement.HorizontalAlignmentProperty,HorizontalAlignment.Center);glyph.SetValue(FrameworkElement.VerticalAlignmentProperty,VerticalAlignment.Center);disc.AppendChild(glyph);chatToggle.Template=new ControlTemplate(typeof(Button)){VisualTree=disc};
         SetArrow(false);DockPanel.SetDock(chatToggle,Dock.Left);panel.Children.Insert(0,chatToggle);
         contextRing=new ContextRing{Width=20,Height=30,VerticalAlignment=VerticalAlignment.Center};
@@ -92,28 +136,20 @@ sealed partial class Frog {
         drawerShell=new Border{Visibility=Visibility.Collapsed,Child=chatDrawer,Margin=new Thickness(0,3,0,0),Padding=new Thickness(10,5,10,4),Background=Brushes.White,BorderBrush=Brushes.Silver,BorderThickness=new Thickness(2),CornerRadius=new CornerRadius(18)};
         DockPanel.SetDock(drawerShell,Dock.Bottom);surface.Children.Insert(0,drawerShell);
         fresh.Click+=delegate{ChooseChat(null,null);};
-        chatRows.PreviewMouseWheel+=delegate(object sender,MouseWheelEventArgs e){PageChats(e.Delta<0?1:-1);e.Handled=true;};
         chatToggle.Click+=delegate{
             if(HistoryBusy())return;
             if(drawerShell.Visibility==Visibility.Visible){HideHistory();return;}
-            CloseBubble();chatOffset=0;drawerShell.Visibility=Visibility.Visible;SetArrow(true);RenderChats();
+            CloseBubble();drawerShell.Visibility=Visibility.Visible;SetArrow(true);RenderChats();
         };
         RefreshRing();
     }
-    bool moreChats,moreQuestions;
-    void PageChats(int delta){
-        if(delta>0&&!moreChats||delta<0&&chatOffset==0)return;
-        chatOffset+=delta;RenderChats();
-    }
     void RenderChats(){
-        if(questionPopup!=null)questionPopup.IsOpen=false;previewChat=null;
+        CloseQuestions();
         chatRows.Children.Clear();
         try{{var h=Archive;
-            var rows=h.Chats(chatOffset);moreChats=rows.Count>3;
-            foreach(var pair in rows.Take(3)){
-                chatRows.Children.Add(ChatRow(pair[0],pair[1],pair[0]==h.Current));
-            }
-            if(rows.Count==0)chatRows.Children.Add(new TextBlock{Text="还没有聊天记录",Foreground=Brushes.Gray,Height=25});
+            int count=h.RowCount(null);
+            if(count>0)chatRows.Children.Add(new HistoryScroll(count,28,h.Chats,pair=>ChatRow(pair[0],pair[1],pair[0]==h.Current)));
+            if(count==0)chatRows.Children.Add(new TextBlock{Text="还没有聊天记录",Foreground=Brushes.Gray,Height=25});
         }}catch{chatRows.Children.Add(new TextBlock{Text="无法读取聊天记录",Height=25});}
         drawerShell.Measure(new Size(352,double.PositiveInfinity));
         commandWindow.Height=94+drawerShell.DesiredSize.Height;PlaceCommandWindow(commandWindow);
@@ -143,8 +179,9 @@ sealed partial class Frog {
             motion.BeginAnimation(TranslateTransform.XProperty,new DoubleAnimation(hot?4:0,TimeSpan.FromMilliseconds(110)));
             motion.BeginAnimation(TranslateTransform.YProperty,new DoubleAnimation(hot?-2:0,TimeSpan.FromMilliseconds(110)));
         };
-        row.MouseEnter+=delegate{paint(true);ShowQuestions(id,0);};row.MouseLeave+=delegate{paint(row.IsKeyboardFocusWithin);};
-        row.IsKeyboardFocusWithinChanged+=delegate{paint(row.IsMouseOver||row.IsKeyboardFocusWithin);if(row.IsKeyboardFocusWithin)ShowQuestions(id,0);};
+        row.MouseEnter+=delegate{paint(true);hoveredRow=row;ShowQuestions(id);};row.MouseLeave+=delegate{paint(row.IsKeyboardFocusWithin);ScheduleQuestionClose();};
+        row.Unloaded+=delegate{if(hoveredRow==row)ScheduleQuestionClose();};
+        row.IsKeyboardFocusWithinChanged+=delegate{paint(row.IsMouseOver||row.IsKeyboardFocusWithin);if(row.IsKeyboardFocusWithin){hoveredRow=row;ShowQuestions(id);}};
         button.Click+=delegate{ChooseChat(id,null);};
         remove.Click+=delegate{
             if(HistoryBusy())return;
@@ -154,25 +191,22 @@ sealed partial class Frog {
     }
     void DeleteChat(string id){
         if(HistoryBusy())return;
-        try{Archive.Delete(id);chatOffset=0;CloseBubble();UpdateRing();RenderChats();}
+        try{Archive.Delete(id);CloseBubble();UpdateRing();RenderChats();}
         catch{SetAgentAnswer("未能删除这段聊天。");}
     }
-    void ShowQuestions(string id,int offset){
-        if(previewChat==id&&questionOffset==offset&&questionPopup!=null&&questionPopup.IsOpen)return;
-        previewChat=id;questionOffset=offset;
-        var items=new StackPanel();List<string[]> questions;
-        try{questions=Archive.Questions(id,offset);}catch{return;}
-        moreQuestions=questions.Count>3;
-        foreach(var row in questions.Take(3)){
-            var b=HistoryButton(row[1],row[1]);items.Children.Add(b);string turn=row[0];
-            b.Click+=delegate{ChooseChat(id,turn);};
-        }
-        items.PreviewMouseWheel+=delegate(object sender,MouseWheelEventArgs e){
-            int delta=e.Delta<0?1:-1;if(delta>0?moreQuestions:questionOffset>0)ShowQuestions(id,questionOffset+delta);e.Handled=true;
-        };
-        if(questionPopup==null)questionPopup=new Popup{PlacementTarget=chatDrawer,Placement=PlacementMode.Left,AllowsTransparency=true,StaysOpen=true};
-        questionPopup.Child=new Border{Child=items,Width=192,Padding=new Thickness(5),CornerRadius=new CornerRadius(9),Background=Brushes.White,BorderBrush=Brushes.DarkGray,BorderThickness=new Thickness(1.5)};
-        questionPopup.IsOpen=true;
+    void ShowQuestions(string id){
+        if(previewChat==id&&questionPopup!=null&&questionPopup.IsOpen)return;
+        previewChat=id;
+        int count;try{count=Archive.RowCount(id);}catch{CloseQuestions();return;}
+        if(count==0){CloseQuestions();return;}
+        var list=new HistoryScroll(count,25,offset=>Archive.Questions(id,offset),row=>{
+            var b=HistoryButton(row[1],row[1]);b.Click+=delegate{ChooseChat(id,row[0]);};return b;
+        });
+        if(questionPopup==null)questionPopup=new Popup{PlacementTarget=drawerShell,Placement=PlacementMode.Left,AllowsTransparency=true,StaysOpen=true};
+        var card=new Border{Child=list,Width=192,Padding=new Thickness(5),CornerRadius=new CornerRadius(9),Background=Brushes.White,BorderBrush=Brushes.DarkGray,BorderThickness=new Thickness(1.5)};
+        card.MouseEnter+=delegate{if(previewTimer!=null){previewTimer.Stop();previewTimer=null;}};
+        card.MouseLeave+=delegate{ScheduleQuestionClose();};
+        questionPopup.Child=card;questionPopup.IsOpen=true;
     }
     void ChooseChat(string id,string turn){
         if(HistoryBusy())return;

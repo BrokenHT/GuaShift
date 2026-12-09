@@ -241,7 +241,7 @@ sealed partial class Frog {
         LocationChanged+=follow;
         w.Closed+=delegate {
             if(agentRequest!=null)agentRequest.Cancel();
-            if(questionPopup!=null){questionPopup.IsOpen=false;questionPopup=null;}pendingQuestion=null;drawerShell=null;chatDrawer=null;chatRows=null;chatToggle=null;contextRing=null;
+            CloseQuestions();pendingQuestion=null;drawerShell=null;chatDrawer=null;chatRows=null;chatToggle=null;contextRing=null;
             if(archive!=null){archive.Dispose();archive=null;}
             CloseBubble();LocationChanged-=follow;
             if(originalPetTop.HasValue){Top=originalPetTop.Value;originalPetTop=null;}
@@ -283,6 +283,13 @@ sealed partial class Frog {
         if(string.IsNullOrWhiteSpace(instruction.Text)){instruction.Focus();return;}
         HideHistory();CloseBubble();commandWindow.Height=94;PlaceCommandWindow(commandWindow);
         string submitted=instruction.Text.Trim();pendingQuestion=submitted;
+        string browserQuery=PetAgent.ExplicitBrowserQuery(submitted);
+        if(browserQuery.Length>0){
+            instruction.Clear();
+            try{FinishAnswer(RunPersonalTool(new DesktopAction{Id="browser_search",Value=browserQuery}));Gesture("ok");}
+            catch{FinishAnswer("无法打开默认浏览器。");Gesture("sad");}
+            return;
+        }
         if(submitted=="待办列表"||submitted=="提醒列表"||submitted=="最近便签"){
             instruction.Clear();
             try{

@@ -43,6 +43,7 @@ static inline double nowSeconds(void) { return NSProcessInfo.processInfo.systemU
 
 @interface Pet (Agent)
 - (NSString *)toolHelp;
+- (NSString *)explicitBrowserQuery:(NSString *)input;
 - (void)runActions:(NSArray *)ids index:(NSUInteger)i lines:(NSMutableArray *)lines success:(BOOL)success generation:(NSUInteger)g;
 - (void)openAgentSettings;
 - (void)placeBubble;

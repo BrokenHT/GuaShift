@@ -54,6 +54,7 @@ sealed class AgentReply {
 static class PetAgent {
     internal sealed class Catalog {
         public string prompt {get;set;}
+        public string browserSearchPattern {get;set;}
         public string help {get;set;}
         public string webAnswerPrompt {get;set;}
         public string[] excerptHosts {get;set;}
@@ -66,6 +67,10 @@ static class PetAgent {
             return new JavaScriptSerializer().Deserialize<Catalog>(reader.ReadToEnd());
     });
     internal static string Name(string action){return catalog.Value.actions[action][0];}
+    internal static string ExplicitBrowserQuery(string text){
+        var match=System.Text.RegularExpressions.Regex.Match(text,catalog.Value.browserSearchPattern);
+        return match.Success?match.Groups[1].Value.Trim():"";
+    }
     internal static string Help {get{return catalog.Value.help;}}
     internal static bool CanReadExcerpt(string host){return catalog.Value.excerptHosts.Contains(host,StringComparer.OrdinalIgnoreCase);}
     internal static async Task<AgentReply> Ask(AgentSettings config,string input,CancellationToken token,bool probe=false,IProgress<string> progress=null){

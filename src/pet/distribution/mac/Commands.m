@@ -108,6 +108,8 @@ static NSString *localIPs(void) {
     [self.chatShelf collapse];[self closeBubble];self.pendingQuestion=text;self.rememberAnswer=NO;
     if(text.length>12000){[self result:NO message:@"每次最多可发送 12000 个字符。"];return;}
     NSUInteger generation=++self.submission;
+    NSString *query=[self explicitBrowserQuery:[self.input.stringValue stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]];
+    if(query.length){self.agentBusy=YES;self.input.editable=NO;[self runActions:@[@{@"id":@"browser_search",@"value":query}] index:0 lines:[NSMutableArray array] success:YES generation:generation];return;}
     NSDictionary *offline=@{@"提醒列表":@"remind_list",@"待办列表":@"todo_list",@"最近便签":@"recent_notes"};
     if(offline[text]){self.agentBusy=YES;self.input.editable=NO;[self runActions:@[@{@"id":offline[text],@"value":@""}] index:0 lines:[NSMutableArray array] success:YES generation:generation];return;}
     if([@[@"关机",@"关闭电脑",@"shutdown",@"shutdown /s"] containsObject:text.lowercaseString]){

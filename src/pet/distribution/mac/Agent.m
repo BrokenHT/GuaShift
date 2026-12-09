@@ -240,6 +240,12 @@ static NSURLSessionDataTask *sendBody(NSDictionary *config,NSDictionary *body,BO
 }
 @end
 @implementation Pet (Agent)
+- (NSString *)explicitBrowserQuery:(NSString *)input {
+    NSString *pattern=catalog()[@"browserSearchPattern"];if(!pattern)return nil;
+    NSRegularExpression *rx=[NSRegularExpression regularExpressionWithPattern:pattern options:0 error:nil];
+    NSTextCheckingResult *m=[rx firstMatchInString:input options:0 range:NSMakeRange(0,input.length)];
+    return m?[[input substringWithRange:[m rangeAtIndex:1]] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]:nil;
+}
 - (NSString *)toolHelp {return catalog()[@"help"];}
 - (void)openAgentSettings {
     if(self.agentSettings){[self.agentSettings makeKeyAndOrderFront:nil];return;}

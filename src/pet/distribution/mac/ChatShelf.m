@@ -2,19 +2,42 @@
 #import "ChatShelf.h"
 #import <sqlite3.h>
 
-@interface ShelfButton : NSButton
-@property(copy) void (^hover)(void);
-@property(copy) void (^wheel)(NSInteger);
+@interface TrackingCard : NSView
+@property(copy) void (^enter)(void), (^leave)(void);
 @property(strong) NSTrackingArea *tracking;
 @end
-@implementation ShelfButton
+@implementation TrackingCard
 - (void)updateTrackingAreas {
     [super updateTrackingAreas];if(self.tracking)[self removeTrackingArea:self.tracking];
-    self.tracking=[[NSTrackingArea alloc]initWithRect:NSZeroRect options:NSTrackingInVisibleRect|NSTrackingActiveAlways|NSTrackingMouseEnteredAndExited owner:self userInfo:nil];
-    [self addTrackingArea:self.tracking];
+    self.tracking=[[NSTrackingArea alloc]initWithRect:NSZeroRect options:NSTrackingInVisibleRect|NSTrackingActiveAlways|NSTrackingMouseEnteredAndExited owner:self userInfo:nil];[self addTrackingArea:self.tracking];
 }
-- (void)mouseEntered:(NSEvent *)e {if(self.hover)self.hover();}
-- (void)scrollWheel:(NSEvent *)e {if(self.wheel&&fabs(e.scrollingDeltaY)>=.5)self.wheel(e.scrollingDeltaY<0?1:-1);else [super scrollWheel:e];}
+- (void)mouseEntered:(NSEvent *)e {if(self.enter)self.enter();}
+- (void)mouseExited:(NSEvent *)e {if(self.leave)self.leave();}
+@end
+
+@interface ShelfList : NSScrollView <NSTableViewDataSource,NSTableViewDelegate>
+@property NSInteger count,base;
+@property(copy) NSArray *(^fetch)(NSInteger);
+@property(copy) NSView *(^make)(NSArray *,CGFloat);
+@property(strong) NSArray *batch;
+@end
+@implementation ShelfList
+- (instancetype)initWithFrame:(NSRect)frame count:(NSInteger)count height:(CGFloat)height fetch:(NSArray *(^)(NSInteger))fetch make:(NSView *(^)(NSArray *,CGFloat))make {
+    if(!(self=[super initWithFrame:frame]))return nil;
+    self.count=count;self.base=-1;self.fetch=fetch;self.make=make;
+    self.scrollerStyle=NSScrollerStyleLegacy;self.hasVerticalScroller=count*height>frame.size.height;self.drawsBackground=NO;
+    NSTableView *table=[[NSTableView alloc]initWithFrame:self.contentView.bounds];table.headerView=nil;table.rowHeight=height;table.intercellSpacing=NSZeroSize;
+    table.focusRingType=NSFocusRingTypeNone;table.backgroundColor=NSColor.clearColor;table.selectionHighlightStyle=NSTableViewSelectionHighlightStyleNone;
+    NSTableColumn *column=[[NSTableColumn alloc]initWithIdentifier:@"title"];column.width=self.contentSize.width;column.resizingMask=NSTableColumnAutoresizingMask;
+    [table addTableColumn:column];table.columnAutoresizingStyle=NSTableViewLastColumnOnlyAutoresizingStyle;table.dataSource=self;table.delegate=self;
+    self.documentView=table;[table reloadData];return self;
+}
+- (NSInteger)numberOfRowsInTableView:(NSTableView *)table {return self.count;}
+- (BOOL)tableView:(NSTableView *)table shouldSelectRow:(NSInteger)row {return NO;}
+- (NSView *)tableView:(NSTableView *)table viewForTableColumn:(NSTableColumn *)column row:(NSInteger)row {
+    NSInteger base=(row/24)*24;if(base!=self.base){self.base=base;self.batch=self.fetch(base);}
+    NSInteger index=row-base;return index<self.batch.count?self.make(self.batch[index],column.width):nil;
+}
 @end
 
 @interface DrawerToggle : NSButton
@@ -23,7 +46,7 @@
 @implementation DrawerToggle
 - (void)drawRect:(NSRect)dirty {
     NSRect b=self.bounds;NSPoint c=NSMakePoint(NSMidX(b),NSMidY(b));
-    [[NSColor colorWithWhite:.75 alpha:1] setFill];[[NSBezierPath bezierPathWithOvalInRect:b] fill];
+    [NSColor.blackColor setFill];[[NSBezierPath bezierPathWithOvalInRect:b] fill];
     CGFloat dir=(self.expanded?1:-1)*(self.isFlipped?-1:1);
     NSBezierPath *triangle=[NSBezierPath bezierPath];[triangle moveToPoint:NSMakePoint(c.x-5,c.y-2.25*dir)];
     [triangle lineToPoint:NSMakePoint(c.x+5,c.y-2.25*dir)];[triangle lineToPoint:NSMakePoint(c.x,c.y+4.5*dir)];[triangle closePath];
@@ -31,26 +54,20 @@
 }
 @end
 
-@interface ShelfRow : NSView
-@property(strong) ShelfButton *caption,*trash;
-@property(strong) NSTrackingArea *tracking;
-@property(copy) void (^preview)(void);
+@interface ShelfRow : TrackingCard
+@property(strong) NSButton *caption,*trash;
 @end
 @implementation ShelfRow
-- (void)updateTrackingAreas {
-    [super updateTrackingAreas];if(self.tracking)[self removeTrackingArea:self.tracking];
-    self.tracking=[[NSTrackingArea alloc]initWithRect:NSZeroRect options:NSTrackingInVisibleRect|NSTrackingActiveAlways|NSTrackingMouseEnteredAndExited owner:self userInfo:nil];[self addTrackingArea:self.tracking];
-}
 - (void)setHot:(BOOL)hot {
     self.layer.backgroundColor=hot?[NSColor colorWithWhite:.87 alpha:1].CGColor:NSColor.clearColor.CGColor;self.trash.hidden=!hot;
     [NSAnimationContext runAnimationGroup:^(NSAnimationContext *context){context.duration=.11;
         [[self.caption animator] setFrameOrigin:NSMakePoint(hot?10:6,hot?3:1)];
     } completionHandler:nil];
-    if(hot&&self.preview)self.preview();
+    if(hot&&self.enter)self.enter();if(!hot&&self.leave)self.leave();
 }
 - (void)mouseEntered:(NSEvent *)event {[self setHot:YES];}
 - (void)mouseExited:(NSEvent *)event {[self setHot:NO];}
-- (void)scrollWheel:(NSEvent *)e {if(self.caption.wheel&&fabs(e.scrollingDeltaY)>=.5)self.caption.wheel(e.scrollingDeltaY<0?1:-1);}
+- (void)viewWillMoveToWindow:(NSWindow *)window {if(!window&&self.leave)self.leave();[super viewWillMoveToWindow:window];}
 @end
 
 @interface ShelfRing : NSView
@@ -74,8 +91,8 @@
 @property(weak) NSView *inputCard;
 @property(strong) ShelfRing *ring;
 @property(copy) NSString *active,*hovered;
-@property NSInteger offset,questionOffset;
-@property BOOL more,moreQuestions;
+@property(weak) ShelfRow *hoveredRow;
+@property(strong) NSTimer *dismissTimer;
 @property sqlite3 *db;
 @end
 @implementation ChatShelf
@@ -146,7 +163,19 @@
     BOOL ok=self.active&&[self rows:@"INSERT INTO turns(chat,q,a,context,units) VALUES(?,?,?,?,?)" bind:@[self.active,question,answer,context?@"1":@"0",[@(question.length+answer.length) stringValue]]];
     [self windowIDs];return ok;
 }
+- (void)cancelDismiss {[self.dismissTimer invalidate];self.dismissTimer=nil;}
+- (void)scheduleDismiss {
+    [self cancelDismiss];if(!self.preview)return;
+    __weak ChatShelf *weak=self;
+    self.dismissTimer=[NSTimer timerWithTimeInterval:.3 repeats:NO block:^(NSTimer *timer){
+        ChatShelf *s=weak;ShelfRow *row=s.hoveredRow;[s cancelDismiss];
+        NSPoint pos=NSEvent.mouseLocation;
+        if(row.window&&NSPointInRect([row convertPoint:[row.window convertPointFromScreen:pos] fromView:nil],row.visibleRect))return;
+        if(s.preview&&NSPointInRect(pos,s.preview.frame))return;[s hidePreview];
+    }];[NSRunLoop.mainRunLoop addTimer:self.dismissTimer forMode:NSRunLoopCommonModes];
+}
 - (void)hidePreview {
+    [self cancelDismiss];self.hoveredRow=nil;
     if(self.preview){[self.pet.panel removeChildWindow:self.preview];[self.preview close];self.preview=nil;}self.hovered=nil;
 }
 - (void)collapse {
@@ -159,36 +188,39 @@
 - (void)dealloc {if(_db)sqlite3_close(_db);}
 - (void)toggleDrawer:(id)sender {
     if(self.drawer){[self collapse];return;}if(self.pet.agentBusy||self.pet.confirming||self.pet.editing)return;
-    [self.pet closeBubble];self.offset=0;
+    [self.pet closeBubble];
     self.drawer=[[NSView alloc]initWithFrame:NSMakeRect(0,0,352,114)];self.drawer.wantsLayer=YES;self.drawer.layer.cornerRadius=16;self.drawer.layer.backgroundColor=NSColor.whiteColor.CGColor;self.drawer.layer.borderWidth=2;self.drawer.layer.borderColor=[NSColor colorWithWhite:.75 alpha:1].CGColor;
     self.drawer.appearance=[NSAppearance appearanceNamed:NSAppearanceNameAqua];
     [self.pet.panel setContentSize:NSMakeSize(352,193)];
     [self.inputCard setFrameOrigin:NSMakePoint(0,117)];
     [self.pet.panel.contentView addSubview:self.drawer];self.toggle.expanded=YES;[self.toggle setNeedsDisplay:YES];[self drawChats];[self.pet placeDialog];
 }
-- (ShelfButton *)button:(NSString *)title frame:(NSRect)frame action:(SEL)action parent:(NSView *)parent {
-    ShelfButton *b=[[ShelfButton alloc]initWithFrame:frame];b.title=title;b.bordered=NO;b.alignment=NSTextAlignmentLeft;b.lineBreakMode=NSLineBreakByTruncatingTail;
+- (NSButton *)button:(NSString *)title frame:(NSRect)frame action:(SEL)action parent:(NSView *)parent {
+    NSButton *b=[[NSButton alloc]initWithFrame:frame];b.title=title;b.bordered=NO;b.alignment=NSTextAlignmentLeft;b.lineBreakMode=NSLineBreakByTruncatingTail;
     b.target=self;b.action=action;b.toolTip=title;[parent addSubview:b];return b;
 }
 - (void)drawChats {
     [self hidePreview];for(NSView *v in self.drawer.subviews.copy)[v removeFromSuperview];
-    NSArray *rows=[self rows:@"SELECT s.chat,substr(t.q,1,55) FROM chat_index s JOIN turns t ON t.id=s.first_id ORDER BY s.last_id DESC LIMIT 4 OFFSET ?" bind:@[[@(self.offset) stringValue]]];self.more=rows.count>3;
     __weak ChatShelf *weak=self;
-    for(NSUInteger i=0;i<MIN(3,rows.count);i++){
-        NSString *ident=rows[i][0];ShelfRow *row=[[ShelfRow alloc]initWithFrame:NSMakeRect(9,82-i*26,334,25)];row.wantsLayer=YES;row.layer.cornerRadius=7;[self.drawer addSubview:row];
-        ShelfButton *b=[self button:rows[i][1] frame:NSMakeRect(6,1,286,22) action:@selector(choose:) parent:row];row.caption=b;
-        row.trash=[self button:@"" frame:NSMakeRect(302,0,28,25) action:@selector(removeChat:) parent:row];
-        row.trash.identifier=ident;row.trash.image=[NSImage imageWithSystemSymbolName:@"trash" accessibilityDescription:@"删除聊天"];row.trash.imagePosition=NSImageOnly;
-        row.trash.toolTip=@"删除聊天";row.trash.hidden=YES;
-        b.identifier=ident;if([ident isEqual:self.active])b.font=[NSFont boldSystemFontOfSize:13];
-        row.preview=^{if(![weak.hovered isEqual:ident])[weak questions:ident offset:0];};
-        b.wheel=^(NSInteger d){if(d>0?weak.more:weak.offset>0){weak.offset+=d;[weak drawChats];}};row.trash.wheel=b.wheel;
-    }
-    if(!rows.count){NSTextField *empty=[NSTextField labelWithString:rows?@"还没有聊天记录":@"无法读取聊天记录"];empty.frame=NSMakeRect(18,82,230,22);[self.drawer addSubview:empty];}
+    NSInteger count=[[[self rows:@"SELECT count(*) FROM chat_index" bind:@[]].firstObject firstObject] integerValue];
+    if(count){
+        ShelfList *list=[[ShelfList alloc]initWithFrame:NSMakeRect(9,32,334,75) count:count height:25 fetch:^NSArray *(NSInteger offset){
+            return [weak rows:@"SELECT s.chat,substr(t.q,1,55) FROM chat_index s JOIN turns t ON t.id=s.first_id ORDER BY s.last_id DESC LIMIT 24 OFFSET ?" bind:@[[@(offset) stringValue]]];
+        } make:^NSView *(NSArray *item,CGFloat width){
+            NSString *ident=item[0];ShelfRow *row=[[ShelfRow alloc]initWithFrame:NSMakeRect(0,0,width,25)];row.wantsLayer=YES;row.layer.cornerRadius=7;
+            NSButton *b=[weak button:item[1] frame:NSMakeRect(6,1,width-42,22) action:@selector(choose:) parent:row];row.caption=b;b.identifier=ident;
+            row.trash=[weak button:@"" frame:NSMakeRect(width-30,0,28,25) action:@selector(removeChat:) parent:row];row.trash.identifier=ident;
+            row.trash.image=[NSImage imageWithSystemSymbolName:@"trash" accessibilityDescription:@"删除聊天"];row.trash.imagePosition=NSImageOnly;row.trash.toolTip=@"删除聊天";row.trash.hidden=YES;
+            if([ident isEqual:weak.active])b.font=[NSFont boldSystemFontOfSize:13];
+            __weak ShelfRow *weakRow=row;
+            row.enter=^{[weak cancelDismiss];if(![weak.hovered isEqual:ident])[weak questions:ident];weak.hoveredRow=weakRow;};
+            row.leave=^{if(weak.hoveredRow==weakRow)[weak scheduleDismiss];};return row;
+        }];[self.drawer addSubview:list];
+    }else{NSTextField *empty=[NSTextField labelWithString:@"还没有聊天记录"];empty.frame=NSMakeRect(18,82,230,22);[self.drawer addSubview:empty];}
     NSButton *new=[self button:@"新聊天" frame:NSMakeRect(15,5,90,24) action:@selector(startChat:) parent:self.drawer];
     new.image=[NSImage imageWithSystemSymbolName:@"pencil" accessibilityDescription:nil];new.imagePosition=NSImageLeft;
 }
-- (void)removeChat:(ShelfButton *)button {
+- (void)removeChat:(NSButton *)button {
     if(self.pet.agentBusy||self.pet.confirming)return;
     NSString *ident=button.identifier,*title=((ShelfRow *)button.superview).caption.title;
     NSAlert *alert=[NSAlert new];alert.messageText=@"删除聊天";alert.informativeText=[NSString stringWithFormat:@"删除「%@」及其中的所有消息？",title];
@@ -199,27 +231,30 @@
         if(![self rows:@"BEGIN IMMEDIATE" bind:@[]]){[self.pet showBubble:@"未能删除这段聊天。"];return;}
         BOOL ok=[self rows:@"DELETE FROM turns WHERE chat=?" bind:@[ident]]&&[self rows:@"DELETE FROM chat_index WHERE chat=?" bind:@[ident]]&&(!active||[self rows:@"UPDATE selected SET chat=? WHERE slot=1" bind:@[next]])&&[self rows:@"COMMIT" bind:@[]];
         if(!ok){[self rows:@"ROLLBACK" bind:@[]];[self.pet showBubble:@"未能删除这段聊天。"];return;}
-        self.active=next;self.offset=0;[self.pet closeBubble];[self windowIDs];[self drawChats];
+        self.active=next;[self.pet closeBubble];[self windowIDs];[self drawChats];
     }];
 }
-- (void)questions:(NSString *)ident offset:(NSInteger)offset {
-    self.hovered=ident;self.questionOffset=offset;
-    NSArray *rows=[self rows:@"SELECT id,substr(q,1,90) FROM turns WHERE chat=? ORDER BY id DESC LIMIT 4 OFFSET ?" bind:@[ident,[@(offset) stringValue]]];self.moreQuestions=rows.count>3;
+- (void)questions:(NSString *)ident {
+    self.hovered=ident;
+    NSInteger count=[[[self rows:@"SELECT count(*) FROM turns WHERE chat=?" bind:@[ident]].firstObject firstObject] integerValue];
+    __weak ChatShelf *weak=self;
     if(!self.preview){
         self.preview=[[NSPanel alloc]initWithContentRect:NSMakeRect(0,0,192,85) styleMask:NSWindowStyleMaskBorderless|NSWindowStyleMaskNonactivatingPanel backing:NSBackingStoreBuffered defer:NO];
         self.preview.releasedWhenClosed=NO;self.preview.opaque=NO;self.preview.backgroundColor=NSColor.clearColor;self.preview.level=self.pet.panel.level;
-        NSView *v=self.preview.contentView;v.appearance=[NSAppearance appearanceNamed:NSAppearanceNameAqua];v.wantsLayer=YES;v.layer.backgroundColor=NSColor.whiteColor.CGColor;v.layer.cornerRadius=9;v.layer.borderWidth=1.5;v.layer.borderColor=NSColor.grayColor.CGColor;
+        TrackingCard *v=[[TrackingCard alloc]initWithFrame:self.preview.contentView.bounds];self.preview.contentView=v;
+        v.enter=^{[weak cancelDismiss];};v.leave=^{[weak scheduleDismiss];};v.appearance=[NSAppearance appearanceNamed:NSAppearanceNameAqua];v.wantsLayer=YES;v.layer.backgroundColor=NSColor.whiteColor.CGColor;v.layer.cornerRadius=9;v.layer.borderWidth=1.5;v.layer.borderColor=NSColor.grayColor.CGColor;
         [self.pet.panel addChildWindow:self.preview ordered:NSWindowAbove];
     }
     NSRect parent=self.pet.panel.frame,area=(self.pet.panel.screen?:NSScreen.mainScreen).visibleFrame;
     CGFloat x=NSMinX(parent)-192;if(x<NSMinX(area))x=MIN(NSMaxX(parent),NSMaxX(area)-192);
     [self.preview setFrameOrigin:NSMakePoint(x,NSMinY(parent)+25)];
     for(NSView *v in self.preview.contentView.subviews.copy)[v removeFromSuperview];
-    __weak ChatShelf *weak=self;
-    for(NSUInteger i=0;i<MIN(3,rows.count);i++){
-        ShelfButton *b=[self button:rows[i][1] frame:NSMakeRect(7,56-i*25,178,25) action:@selector(replay:) parent:self.preview.contentView];b.identifier=rows[i][0];
-        b.wheel=^(NSInteger d){if(d>0?weak.moreQuestions:weak.questionOffset>0)[weak questions:ident offset:weak.questionOffset+d];};
-    }
+    ShelfList *list=[[ShelfList alloc]initWithFrame:NSMakeRect(5,5,182,75) count:count height:25 fetch:^NSArray *(NSInteger offset){
+        return [weak rows:@"SELECT id,substr(q,1,90) FROM turns WHERE chat=? ORDER BY id DESC LIMIT 24 OFFSET ?" bind:@[ident,[@(offset) stringValue]]];
+    } make:^NSView *(NSArray *item,CGFloat width){
+        NSButton *b=[[NSButton alloc]initWithFrame:NSMakeRect(0,0,width,25)];b.title=item[1];b.bordered=NO;b.alignment=NSTextAlignmentLeft;b.lineBreakMode=NSLineBreakByTruncatingTail;
+        b.identifier=item[0];b.toolTip=item[1];b.target=weak;b.action=@selector(replay:);return b;
+    }];[self.preview.contentView addSubview:list];
     [self.preview orderFront:nil];
 }
 - (void)switchTo:(NSString *)ident answer:(NSString *)answer {
